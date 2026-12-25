@@ -1,0 +1,812 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Tomato Live · verification console</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
+<style>
+  :root {
+    --ground: #eef1f4;
+    --panel: #fbfcfd;
+    --ink: #14213d;
+    --ink-2: #4a5672;
+    --ink-3: #5c6781;
+    --rule: #d5dbe3;
+    --customer: #1f5fd1;
+    --kitchen: #985800;
+    --rider: #0e7c52;
+    --error: #c2253b;
+    --error-wash: #fbe9ec;
+    --ok-wash: #e3f3ec;
+    --focus: #1f5fd1;
+    --radius: 6px;
+    --font: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, Roboto, "Helvetica Neue", Arial, sans-serif;
+    --mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
+  }
+  * { box-sizing: border-box; }
+  html { color-scheme: light; scrollbar-color: #b9c2ce transparent; }
+  body { margin: 0; background: var(--ground); color: var(--ink); font: 14px/1.45 var(--font); font-variant-numeric: tabular-nums; }
+  ::selection { background: #cfe0fb; color: var(--ink); }
+  :focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; }
+  input, select, button, textarea { font: inherit; color: inherit; accent-color: var(--customer); }
+  h1, h2, h3 { margin: 0; font-weight: 650; letter-spacing: -0.01em; }
+  h2 { font-size: 16px; white-space: nowrap; }
+  p { margin: 0; }
+
+  /* shell */
+  .top { display: flex; align-items: center; gap: 16px; padding: 0 20px; height: 56px; background: var(--ink); color: #fff; }
+  .top h1 { font-size: 17px; }
+  .top h1 span { font-weight: 400; color: #aeb8cc; margin-left: 6px; }
+  .top .spacer { flex: 1; }
+  .pill { display: inline-flex; align-items: center; gap: 8px; height: 30px; padding: 0 12px; border-radius: 15px; border: 1px solid #3a4866; background: #1d2b4b; color: #dfe5f0; font-size: 13px; cursor: pointer; }
+  .pill:hover { background: #24345a; }
+  .pill .dot { width: 9px; height: 9px; border-radius: 50%; background: #7d8aa5; }
+  .pill.good .dot { background: #3ccf8e; }
+  .pill.bad { border-color: #e2667a; }
+  .pill.bad .dot { background: #ff5d73; }
+
+  .layout { display: grid; grid-template-columns: 340px minmax(0, 1fr) 360px; gap: 1px; background: var(--rule); min-height: calc(100vh - 56px); }
+  .col { background: var(--ground); padding: 16px; display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+  .col.side { overflow-y: auto; max-height: calc(100vh - 56px); }
+
+  .panel { background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); }
+  .panel > header { display: flex; align-items: center; gap: 10px; padding: 12px 14px 0; }
+  .panel > header .line { width: 22px; height: 4px; border-radius: 2px; background: var(--ink-3); flex: none; }
+  .panel[data-role="customer"] .line { background: var(--customer); }
+  .panel[data-role="restaurant"] .line { background: var(--kitchen); }
+  .panel[data-role="rider"] .line { background: var(--rider); }
+  .panel > header .meta { margin-left: auto; font-size: 12px; color: var(--ink-3); text-align: right; }
+  .body { padding: 12px 14px 14px; display: flex; flex-direction: column; gap: 10px; }
+  .hint { color: var(--ink-3); font-size: 12.5px; }
+
+  label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-2); min-width: 0; }
+  input[type=text], input[type=number], select { height: 34px; padding: 0 10px; border: 1px solid var(--rule); border-radius: var(--radius); background: #fff; width: 100%; min-width: 0; }
+  input:hover, select:hover { border-color: #b4bfcd; }
+  .row { display: flex; gap: 8px; align-items: flex-end; }
+  .row > * { flex: 1; }
+  .grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; }
+
+  button { height: 34px; padding: 0 12px; border-radius: var(--radius); border: 1px solid var(--rule); background: #fff; cursor: pointer; white-space: nowrap; transition: background .15s, border-color .15s; }
+  button:hover:not(:disabled) { background: #f1f4f8; border-color: #b4bfcd; }
+  button:disabled { opacity: .45; cursor: not-allowed; }
+  button.primary { background: var(--ink); border-color: var(--ink); color: #fff; font-weight: 600; }
+  button.primary:hover:not(:disabled) { background: #22335a; }
+  [data-role="customer"] button.primary { background: var(--customer); border-color: var(--customer); }
+  [data-role="restaurant"] button.primary { background: var(--kitchen); border-color: var(--kitchen); }
+  [data-role="rider"] button.primary { background: var(--rider); border-color: var(--rider); }
+  button.danger { color: var(--error); border-color: #e7b3bc; background: #fff; }
+  button.danger:hover:not(:disabled) { background: var(--error-wash); border-color: var(--error); }
+  .actions { display: flex; flex-wrap: wrap; gap: 8px; }
+  .actions .isolated { margin-left: auto; }
+  details > summary { cursor: pointer; color: var(--ink-2); font-size: 12.5px; }
+  details[open] > summary { margin-bottom: 8px; }
+
+  /* offers */
+  .offers { display: flex; flex-direction: column; gap: 6px; }
+  .offer { display: grid; grid-template-columns: 1fr auto; gap: 4px 8px; align-items: center; padding: 8px 10px; border: 1px solid var(--rule); border-radius: var(--radius); background: #fff; }
+  .offer .timer { grid-column: 1 / -1; height: 3px; background: #e6eaef; border-radius: 2px; overflow: hidden; }
+  .offer .timer i { display: block; height: 100%; background: var(--rider); transform-origin: left; }
+  .offer.expired { background: #f6f7f9; }
+  .offer.expired .timer i { background: var(--ink-3); }
+  .offer small { color: var(--ink-3); }
+  .empty { padding: 10px; border: 1px dashed var(--rule); border-radius: var(--radius); color: var(--ink-3); font-size: 12.5px; text-align: center; }
+
+  /* order line: the signature */
+  .orders { display: flex; flex-wrap: wrap; gap: 6px; }
+  .chip { height: 28px; padding: 0 10px; border-radius: 14px; font-size: 12.5px; display: inline-flex; align-items: center; gap: 6px; }
+  .chip[aria-pressed="true"] { background: var(--ink); color: #fff; border-color: var(--ink); }
+  .chip .st { font-size: 11px; color: inherit; opacity: .75; }
+
+  .metro { padding: 18px 22px 16px; }
+  .metro-head { display: flex; align-items: baseline; gap: 16px; flex-wrap: wrap; }
+  .metro-head h2 { font-size: 20px; }
+  .metro-head .id { font-family: var(--mono); font-size: 12px; color: var(--ink-3); }
+  .eta { margin-left: auto; display: flex; align-items: baseline; gap: 6px; color: var(--ink-2); }
+  .eta strong { font-size: 28px; line-height: 1; color: var(--ink); font-weight: 650; }
+  .track { position: relative; margin: 26px 8px 6px; height: 64px; }
+  .track svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+  .stations { position: absolute; inset: 0; display: grid; grid-template-columns: repeat(5, 1fr); }
+  .station { position: relative; text-align: center; }
+  .station:first-child { text-align: left; }
+  .station:last-child { text-align: right; }
+  .station .name { position: absolute; top: 30px; left: 50%; transform: translateX(-50%); font-size: 12px; font-weight: 600; letter-spacing: .02em; white-space: nowrap; color: var(--ink-3); }
+  .station:first-child .name { left: 0; transform: none; }
+  .station:last-child .name { left: auto; right: 0; transform: none; }
+  .station .sub { position: absolute; top: 47px; left: 50%; transform: translateX(-50%); font-size: 11.5px; color: var(--ink-3); white-space: nowrap; }
+  .station:first-child .sub { left: 0; transform: none; }
+  .station:last-child .sub { left: auto; right: 0; transform: none; }
+  .station.reached .name, .station.current .name { color: var(--ink); }
+  .metro-facts { display: flex; flex-wrap: wrap; gap: 6px 18px; margin-top: 30px; padding-top: 12px; border-top: 1px solid var(--rule); font-size: 13px; color: var(--ink-2); }
+  .metro-facts b { color: var(--ink); font-weight: 600; }
+  .cancelled-note { color: var(--error); font-weight: 600; }
+
+  #map { height: 100%; min-height: 380px; border-radius: var(--radius); border: 1px solid var(--rule); }
+  .map-wrap { flex: 1; display: flex; flex-direction: column; min-height: 380px; }
+  .leaflet-tile-pane { filter: grayscale(1) contrast(.85) brightness(1.06); }
+  .legend { display: flex; gap: 14px; font-size: 12px; color: var(--ink-2); padding: 8px 2px 0; flex-wrap: wrap; }
+  .legend span { display: inline-flex; align-items: center; gap: 6px; }
+  .legend i { width: 14px; height: 4px; border-radius: 2px; display: inline-block; }
+
+  /* log */
+  .log { display: flex; flex-direction: column; gap: 6px; }
+  .entry { background: var(--panel); border: 1px solid var(--rule); border-radius: var(--radius); padding: 8px 10px; font-size: 12.5px; }
+  .entry summary { list-style: none; display: grid; grid-template-columns: 52px 1fr auto; gap: 8px; align-items: baseline; }
+  .entry summary::-webkit-details-marker { display: none; }
+  .entry time { color: var(--ink-3); font-size: 11.5px; }
+  .entry .what { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .entry .code { font-weight: 650; font-size: 12px; }
+  .entry.ok .code { color: var(--rider); }
+  .entry.err { border-color: #ebbcc5; background: #fff8f9; }
+  .entry.err .code { color: var(--error); }
+  .entry.sse .code { color: var(--customer); }
+  .entry pre { margin: 8px 0 0; max-height: 220px; overflow: auto; font: 11.5px/1.45 var(--mono); background: #f3f5f8; padding: 8px; border-radius: 4px; white-space: pre-wrap; word-break: break-word; }
+  .entry .why { color: var(--error); font-size: 12px; margin-top: 2px; grid-column: 2 / -1; }
+
+  .answer { padding: 10px 12px; background: #f3f6fb; border-radius: var(--radius); font-size: 13.5px; }
+  .answer small { display: block; margin-top: 6px; color: var(--ink-3); }
+
+  .toast { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); background: var(--ink); color: #fff; padding: 10px 16px; border-radius: var(--radius); box-shadow: 0 6px 18px rgba(0,0,0,.2); font-size: 13px; max-width: min(90vw, 560px); }
+  .toast.err { background: var(--error); }
+  [hidden] { display: none !important; }
+
+  @media (max-width: 1180px) {
+    .layout { grid-template-columns: 320px minmax(0, 1fr); }
+    .col.logcol { grid-column: 1 / -1; }
+    .col.side { max-height: none; }
+  }
+  @media (max-width: 760px) {
+    .layout { grid-template-columns: 1fr; }
+    .top h1 span { display: none; }
+    .top { gap: 8px; padding: 0 12px; }
+    .top h1 { white-space: nowrap; font-size: 16px; }
+    .pill { padding: 0 10px; font-size: 12px; }
+    #healthPill span { display: none; }
+    .track { margin-left: 0; margin-right: 0; }
+    .station .name { font-size: 10.5px; }
+    .station .sub { display: none; }
+    #map, .map-wrap { min-height: 320px; }
+  }
+  @media (prefers-reduced-motion: no-preference) {
+    .station.current .halo { animation: halo 1.8s ease-out infinite; transform-origin: center; transform-box: fill-box; }
+    @keyframes halo { from { opacity: .55; transform: scale(1); } to { opacity: 0; transform: scale(2.1); } }
+  }
+</style>
+</head>
+<body>
+<header class="top">
+  <h1>Tomato Live <span>verification console</span></h1>
+  <div class="spacer"></div>
+  <button class="pill" id="healthPill" type="button" title="GET /health"><i class="dot"></i><span>Server</span></button>
+  <button class="pill" id="integrityPill" type="button" title="GET /api/eval/integrity"><i class="dot"></i><span>Invariants: not checked</span></button>
+</header>
+
+<main class="layout">
+  <section class="col side" aria-label="Actors">
+    <section class="panel">
+      <header><span class="line"></span><h2>Test actors</h2><span class="meta" id="actorMeta">none yet</span></header>
+      <div class="body">
+        <div class="grid3">
+          <label class="field">Riders<input type="number" id="nRiders" value="5" min="1" max="200"></label>
+          <label class="field">Kitchens<input type="number" id="nRest" value="2" min="1" max="50"></label>
+          <label class="field">Customers<input type="number" id="nCust" value="2" min="1" max="50"></label>
+        </div>
+        <div class="grid3">
+          <label class="field">Latitude<input type="number" id="nearLat" value="12.9716" step="0.0001"></label>
+          <label class="field">Longitude<input type="number" id="nearLng" value="77.5946" step="0.0001"></label>
+          <label class="field">Capacity<input type="number" id="cap" value="2" min="1" max="10"></label>
+        </div>
+        <button class="primary" id="createActors" type="button">Create test actors</button>
+        <button id="seedDemo" type="button" title="New actors plus one order parked at every stage">Load demo pipeline</button>
+        <label class="hint"><input type="checkbox" id="keepAlive" checked> Keep riders online (ping every 5 s)</label>
+        <details>
+          <summary>Payment provider secret</summary>
+          <label class="field">Used to sign mock webhooks in this browser<input type="text" id="secret" value="whsec_aiopen_r2_test" autocomplete="off" spellcheck="false"></label>
+        </details>
+      </div>
+    </section>
+
+    <section class="panel" data-role="customer">
+      <header><span class="line"></span><h2>Customer</h2><span class="meta">places, pays, tracks</span></header>
+      <div class="body">
+        <div class="row">
+          <label class="field">Customer<select id="custSel"></select></label>
+          <label class="field">Kitchen<select id="restSel"></select></label>
+        </div>
+        <div class="row">
+          <label class="field" style="flex:2">Item<input type="text" id="itemName" value="Masala dosa"></label>
+          <label class="field">Price ₹<input type="number" id="itemPrice" value="120" min="0"></label>
+          <label class="field">Qty<input type="number" id="itemQty" value="2" min="1" max="20"></label>
+        </div>
+        <div class="actions">
+          <button class="primary" id="placeOrder" type="button">Place order</button>
+          <button id="resend" type="button" title="Same body, same Idempotency-Key">Resend same request</button>
+        </div>
+        <div class="actions">
+          <button id="pay" type="button">Pay (signed webhook)</button>
+          <button id="replay" type="button" title="Same event id again">Replay payment</button>
+          <button id="forge" type="button" title="Signed with the wrong secret">Forged payment</button>
+        </div>
+        <div class="actions">
+          <button class="danger isolated" id="custCancel" type="button">Cancel order</button>
+        </div>
+      </div>
+    </section>
+
+    <section class="panel" data-role="restaurant">
+      <header><span class="line"></span><h2>Kitchen</h2><span class="meta" id="restMeta"></span></header>
+      <div class="body">
+        <div class="actions">
+          <button class="primary" id="accept" type="button">Accept order</button>
+          <button class="primary" id="ready" type="button">Mark ready</button>
+        </div>
+        <p class="hint">Accepting before payment returns 409 PAYMENT_REQUIRED. Ready starts dispatch.</p>
+      </div>
+    </section>
+
+    <section class="panel" data-role="rider">
+      <header><span class="line"></span><h2>Rider</h2><span class="meta" id="riderMeta"></span></header>
+      <div class="body">
+        <label class="field">Rider<select id="riderSel"></select></label>
+        <div class="offers" id="offers"><div class="empty">No offers for this rider</div></div>
+        <div class="actions">
+          <button id="drive" type="button" aria-pressed="false">Drive to next stop</button>
+          <button class="primary" id="pickup" type="button">Picked up</button>
+          <button class="primary" id="deliver" type="button">Delivered</button>
+        </div>
+        <p class="hint">Riders offered an order are marked on the map. An offer can be accepted for 30 s; later accepts get 409 OFFER_EXPIRED.</p>
+      </div>
+    </section>
+
+    <section class="panel">
+      <header><span class="line"></span><h2>Support</h2><span class="meta">POST /api/support/ask</span></header>
+      <div class="body">
+        <div class="row">
+          <label class="field" style="flex:3">Question<input type="text" id="question" value="Where is my order?"></label>
+          <button id="ask" type="button">Ask</button>
+        </div>
+        <div class="answer" id="answer" hidden></div>
+      </div>
+    </section>
+  </section>
+
+  <section class="col" aria-label="Order">
+    <div class="orders" id="orderChips"></div>
+    <section class="panel metro" id="metro" aria-live="polite">
+      <div class="metro-head">
+        <h2 id="metroTitle">No order selected</h2>
+        <span class="id" id="metroId"></span>
+        <div class="eta" id="eta" hidden><span>arriving in</span><strong id="etaMin">–</strong><span>min</span></div>
+      </div>
+      <div class="track">
+        <svg id="trackSvg" aria-hidden="true"></svg>
+        <div class="stations" id="stations"></div>
+      </div>
+      <div class="metro-facts" id="facts"><span>Create actors, then place an order to see it travel.</span></div>
+    </section>
+    <div class="map-wrap">
+      <div id="map" role="img" aria-label="Map of kitchens, customers and riders"></div>
+      <div class="legend">
+        <span><i style="background:var(--kitchen)"></i>Kitchen</span>
+        <span><i style="background:var(--customer)"></i>Customer drop</span>
+        <span><i style="background:var(--rider)"></i>Rider (dot grows with load)</span>
+        <span><i style="background:var(--rider);opacity:.45"></i>Route still to ride</span>
+      </div>
+    </div>
+  </section>
+
+  <section class="col side logcol" aria-label="Event log">
+    <div class="row" style="align-items:center">
+      <h2>Requests and live events</h2>
+      <button id="clearLog" type="button" style="flex:none">Clear</button>
+    </div>
+    <div class="log" id="log"></div>
+  </section>
+</main>
+<div class="toast" id="toast" role="status" hidden></div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+const STATIONS = [
+  { s: 'PLACED', label: 'Placed', owner: 'customer' },
+  { s: 'ACCEPTED', label: 'Accepted', owner: 'kitchen' },
+  { s: 'READY', label: 'Ready', owner: 'kitchen' },
+  { s: 'PICKED_UP', label: 'Picked up', owner: 'rider' },
+  { s: 'DELIVERED', label: 'Delivered', owner: 'rider' },
+];
+const INK = { customer: '#1f5fd1', kitchen: '#985800', rider: '#0e7c52', muted: '#c3cad5', error: '#c2253b' };
+
+const st = {
+  actors: null,
+  orders: new Map(),      // id -> { id, status, total, custIdx, restIdx, key, body, lastPayment, rider_id, dispatch }
+  sel: null,
+  es: null,
+  riderPos: new Map(),    // rider id -> {lat,lng}
+  riderLoad: new Map(),
+  offersSeen: new Map(),  // offer id -> { offer, riderId, until }
+  drive: false,
+};
+
+// ---------------------------------------------------------------- helpers
+function el(tag, attrs = {}, ...kids) {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') n.className = v; else if (k.startsWith('on')) n.addEventListener(k.slice(2), v); else if (v !== false && v != null) n.setAttribute(k, v);
+  }
+  for (const k of kids.flat()) if (k != null) n.append(k.nodeType ? k : document.createTextNode(String(k)));
+  return n;
+}
+let toastTimer;
+function toast(msg, err) {
+  const t = $('toast'); t.textContent = msg; t.className = 'toast' + (err ? ' err' : ''); t.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (t.hidden = true), 3200);
+}
+const short = (id) => (id ? id.slice(0, 8) : '');
+const hhmmss = () => new Date().toTimeString().slice(0, 8);
+
+function log(kind, what, code, data, why) {
+  const cls = kind === 'sse' ? 'sse' : code >= 400 ? 'err' : 'ok';
+  const entry = el('details', { class: 'entry ' + cls },
+    el('summary', {}, el('time', {}, hhmmss()), el('span', { class: 'what', title: what }, what), el('span', { class: 'code' }, kind === 'sse' ? 'live' : code), why ? el('span', { class: 'why' }, why) : null),
+    el('pre', {}, JSON.stringify(data, null, 2)));
+  const box = $('log'); box.prepend(entry);
+  while (box.children.length > 200) box.lastChild.remove();
+}
+
+async function api(method, path, body, token, headers = {}, quiet = false) {
+  const raw = body === undefined ? undefined : typeof body === 'string' ? body : JSON.stringify(body);
+  let res, data;
+  try {
+    res = await fetch(path, { method, headers: { ...(raw ? { 'content-type': 'application/json' } : {}), ...(token ? { authorization: 'Bearer ' + token } : {}), ...headers }, body: raw });
+    const text = await res.text();
+    data = text ? JSON.parse(text) : null;
+  } catch (e) {
+    log('api', `${method} ${path}`, 0, { error: String(e) }, 'Network error: is the server running?');
+    return { status: 0, data: null };
+  }
+  if (!quiet || res.status >= 400) log('api', `${method} ${path}`, res.status, data, data?.error ? `${data.error.code}: ${data.error.message}` : '');
+  return { status: res.status, data, headers: res.headers };
+}
+
+const actor = (kind, i) => st.actors?.[kind]?.[i];
+const cur = () => st.orders.get(st.sel);
+function need(cond, msg) { if (!cond) { toast(msg, true); return false; } return true; }
+
+// ---------------------------------------------------------------- map
+const map = L.map('map', { zoomControl: true, attributionControl: true }).setView([12.9716, 77.5946], 13);
+L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png', { maxZoom: 19, attribution: '© OpenStreetMap contributors' }).addTo(map);
+const layers = { kitchens: L.layerGroup().addTo(map), customers: L.layerGroup().addTo(map), riders: L.layerGroup().addTo(map), route: L.layerGroup().addTo(map) };
+const riderMarkers = new Map();
+const square = (c) => L.divIcon({ className: '', html: `<div style="width:14px;height:14px;background:${c};border:2px solid #fff;box-shadow:0 1px 3px rgba(0,0,0,.35)"></div>`, iconSize: [14, 14], iconAnchor: [7, 7] });
+const ring = (c) => L.divIcon({ className: '', html: `<div style="width:16px;height:16px;border-radius:50%;background:#fff;border:4px solid ${c};box-shadow:0 1px 3px rgba(0,0,0,.35)"></div>`, iconSize: [16, 16], iconAnchor: [8, 8] });
+
+function drawActors() {
+  layers.kitchens.clearLayers(); layers.customers.clearLayers(); layers.riders.clearLayers(); riderMarkers.clear();
+  const a = st.actors; if (!a) return;
+  a.restaurants.forEach((r, i) => L.marker([r.location.lat, r.location.lng], { icon: square(INK.kitchen), title: `Kitchen ${i + 1}` }).bindTooltip(`Kitchen ${i + 1}`).addTo(layers.kitchens));
+  a.customers.forEach((c, i) => L.marker([c.location.lat, c.location.lng], { icon: ring(INK.customer), title: `Customer ${i + 1}` }).bindTooltip(`Customer ${i + 1}`).addTo(layers.customers));
+  a.riders.forEach((r, i) => {
+    const p = st.riderPos.get(r.id);
+    const m = L.circleMarker([p.lat, p.lng], { radius: 6, color: '#fff', weight: 2, fillColor: INK.rider, fillOpacity: 1 }).bindTooltip(`Rider ${i + 1}`).addTo(layers.riders);
+    riderMarkers.set(r.id, m);
+  });
+  map.fitBounds(L.featureGroup([layers.kitchens, layers.customers, layers.riders].flatMap((g) => g.getLayers())).getBounds().pad(0.15));
+}
+function refreshRiderMarkers() {
+  for (const [id, m] of riderMarkers) {
+    const p = st.riderPos.get(id); m.setLatLng([p.lat, p.lng]);
+    const load = st.riderLoad.get(id) ?? 0;
+    const offered = [...st.offersSeen.values()].some((o) => o.riderId === id && o.until > Date.now());
+    m.setRadius(6 + load * 3);
+    m.setStyle({ color: offered ? INK.kitchen : '#fff', weight: offered ? 4 : 2 });
+  }
+}
+function drawRoute(o) {
+  layers.route.clearLayers();
+  if (!o?.pickup) return;
+  const r = o.rider_id && st.riderPos.get(o.rider_id);
+  const pick = [o.pickup.lat, o.pickup.lng], drop = [o.dropoff.lat, o.dropoff.lng];
+  if (o.status === 'PICKED_UP' && r) {
+    L.polyline([[r.lat, r.lng], drop], { color: INK.rider, weight: 5, opacity: .9 }).addTo(layers.route);
+  } else {
+    if (r && o.status === 'READY') L.polyline([[r.lat, r.lng], pick], { color: INK.rider, weight: 5, opacity: .9 }).addTo(layers.route);
+    L.polyline([pick, drop], { color: INK.rider, weight: 5, opacity: .35, dashArray: '2 9', lineCap: 'round' }).addTo(layers.route);
+  }
+}
+
+// ---------------------------------------------------------------- order line
+function renderMetro() {
+  const o = cur();
+  const stations = $('stations'), svg = $('trackSvg');
+  stations.innerHTML = ''; svg.innerHTML = '';
+  $('eta').hidden = true;
+  if (!o) { $('metroTitle').textContent = 'No order selected'; $('metroId').textContent = ''; return; }
+  const cancelled = o.status === 'CANCELLED';
+  const idx = cancelled ? STATIONS.findIndex((s) => s.s === o.lastLive) : STATIONS.findIndex((s) => s.s === o.status);
+  $('metroTitle').textContent = cancelled ? 'Cancelled' : `${STATIONS[idx]?.label ?? o.status}`;
+  $('metroId').textContent = o.id;
+
+  const w = svg.clientWidth || 600, y = 14, n = STATIONS.length;
+  const xs = STATIONS.map((_, i) => (i === 0 ? 8 : i === n - 1 ? w - 8 : (w * (2 * i + 1)) / (2 * n)));
+  const NS = 'http://www.w3.org/2000/svg';
+  const mk = (tag, attrs) => { const e = document.createElementNS(NS, tag); for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, v); svg.append(e); return e; };
+  for (let i = 0; i < n - 1; i++) {
+    const done = !cancelled ? i < idx : i < idx;
+    mk('line', { x1: xs[i], y1: y, x2: xs[i + 1], y2: y, stroke: done ? INK[STATIONS[i + 1].owner] : INK.muted, 'stroke-width': done ? 8 : 4, 'stroke-linecap': 'round', 'stroke-dasharray': done ? '' : '1 9' });
+  }
+  STATIONS.forEach((s, i) => {
+    const reached = i < idx || (i === idx && !cancelled), current = i === idx && !cancelled;
+    const interchange = i > 0 && STATIONS[i - 1].owner !== s.owner;
+    const c = INK[s.owner];
+    if (current) mk('circle', { class: 'halo', cx: xs[i], cy: y, r: 11, fill: 'none', stroke: c, 'stroke-width': 3 });
+    if (interchange) mk('circle', { cx: xs[i], cy: y, r: 13, fill: '#fff', stroke: reached ? c : INK.muted, 'stroke-width': 2 });
+    mk('circle', { cx: xs[i], cy: y, r: 9, fill: reached ? c : '#fff', stroke: reached ? c : INK.muted, 'stroke-width': 3 });
+    if (reached && !current) mk('circle', { cx: xs[i], cy: y, r: 3, fill: '#fff' });
+    let sub = '';
+    if (s.s === 'READY' && o.status === 'READY') sub = o.rider_id ? `rider ${riderNo(o.rider_id)} on the way` : o.dispatch || 'finding a rider';
+    if (s.s === 'PLACED') sub = o.paid ? 'paid' : 'awaiting payment';
+    stations.append(el('div', { class: 'station' + (reached ? ' reached' : '') + (current ? ' current' : '') },
+      el('span', { class: 'name' }, s.label + (current ? ' (now)' : '')), sub ? el('span', { class: 'sub' }, sub) : null));
+  });
+  if (cancelled) {
+    const x = xs[Math.max(0, idx)] + 26;
+    mk('path', { d: `M${x - 7} ${y - 7} L${x + 7} ${y + 7} M${x + 7} ${y - 7} L${x - 7} ${y + 7}`, stroke: INK.error, 'stroke-width': 3, 'stroke-linecap': 'round' });
+  }
+  if (o.eta != null && !cancelled && o.status !== 'DELIVERED') {
+    $('eta').hidden = false; $('etaMin').textContent = Math.max(1, Math.round(o.eta / 60));
+  }
+  const f = $('facts'); f.innerHTML = '';
+  const fact = (k, v) => f.append(el('span', {}, k + ' ', el('b', {}, v)));
+  fact('Total', `₹${o.total}`);
+  fact('Payment', o.paid ? 'paid' : 'pending');
+  fact('Customer', `${o.custIdx + 1}`);
+  fact('Kitchen', `${o.restIdx + 1}`);
+  fact('Rider', o.rider_id ? `${riderNo(o.rider_id)}${o.batched ? ' (batched)' : ''}` : 'none yet');
+  if (cancelled) f.append(el('span', { class: 'cancelled-note' }, o.cancel_reason || 'Cancelled'));
+}
+const riderNo = (id) => (st.actors?.riders.findIndex((r) => r.id === id) ?? -1) + 1 || short(id);
+
+function renderChips() {
+  const box = $('orderChips'); box.innerHTML = '';
+  for (const o of st.orders.values()) {
+    box.append(el('button', { class: 'chip', type: 'button', 'aria-pressed': String(o.id === st.sel), onclick: () => select(o.id) },
+      `Order ${short(o.id)}`, el('span', { class: 'st' }, o.status.replace('_', ' ').toLowerCase())));
+  }
+}
+
+function applyOrder(data) {
+  const o = st.orders.get(data.id) ?? {};
+  if (data.status && data.status !== 'CANCELLED') o.lastLive = data.status;
+  Object.assign(o, {
+    id: data.id, status: data.status ?? o.status, total: data.total ?? o.total,
+    rider_id: data.rider_id !== undefined ? data.rider_id : o.rider_id,
+    pickup: data.pickup ?? o.pickup, dropoff: data.dropoff ?? o.dropoff,
+    paid: data.payment_status ? data.payment_status === 'PAID' : o.paid,
+    eta: data.eta_seconds !== undefined ? data.eta_seconds : o.eta,
+    batched: data.batched ?? o.batched, cancel_reason: data.cancel_reason ?? o.cancel_reason,
+  });
+  st.orders.set(o.id, o);
+  return o;
+}
+function rerender() { renderChips(); renderMetro(); drawRoute(cur()); refreshRiderMarkers(); }
+
+// ---------------------------------------------------------------- tracking (SSE)
+function select(id) {
+  st.sel = id;
+  st.es?.close();
+  const o = cur();
+  const token = actor('customers', o.custIdx).token;
+  const es = new EventSource(`/api/orders/${id}/track?token=${encodeURIComponent(token)}`);
+  st.es = es;
+  const on = (name, fn) => es.addEventListener(name, (e) => { const d = JSON.parse(e.data); log('sse', `${name} · order ${short(id)}`, 0, d); fn(d); rerender(); });
+  on('snapshot', (d) => applyOrder(d));
+  on('status', (d) => {
+    applyOrder({ id, status: d.status, eta_seconds: d.eta_seconds, rider_id: d.rider?.id ?? cur().rider_id });
+    if (d.rider?.location) st.riderPos.set(d.rider.id, d.rider.location);
+  });
+  on('location', (d) => { applyOrder({ id, eta_seconds: d.eta_seconds }); st.riderPos.set(d.rider_id, { lat: d.lat, lng: d.lng }); });
+  on('dispatch', (d) => { cur().dispatch = d.state === 'OFFERED' ? 'offered to a rider' : `searching ${d.radius_km?.toFixed?.(1) ?? ''} km`; });
+  on('payment', () => applyOrder({ id, payment_status: 'PAID' }));
+  es.onerror = () => { if (es.readyState === 2) log('sse', `stream closed · order ${short(id)}`, 0, {}); };
+  rerender();
+}
+
+// ---------------------------------------------------------------- setup
+function fillSelect(sel, items, label) {
+  sel.innerHTML = '';
+  items.forEach((_, i) => sel.append(el('option', { value: i }, `${label} ${i + 1}`)));
+}
+const near = () => ({ lat: +$('nearLat').value, lng: +$('nearLng').value });
+$('createActors').onclick = async () => {
+  if (await createActors({ riders: +$('nRiders').value, restaurants: +$('nRest').value, customers: +$('nCust').value, near: near(), rider_capacity: +$('cap').value }))
+    toast('Actors created. Place an order next.');
+};
+async function createActors(body) {
+  const r = await api('POST', '/api/eval/actors', body);
+  if (r.status !== 201) { toast(r.status === 404 ? 'Eval hooks are off: start the server with EVAL_ENABLED=true' : 'Could not create actors', true); return false; }
+  st.orders.clear(); st.offersSeen.clear(); st.sel = null; st.es?.close();
+  st.actors = r.data;
+  st.riderPos = new Map(r.data.riders.map((x) => [x.id, { ...x.location }]));
+  st.riderLoad = new Map(r.data.riders.map((x) => [x.id, 0]));
+  fillSelect($('custSel'), r.data.customers, 'Customer');
+  fillSelect($('restSel'), r.data.restaurants, 'Kitchen');
+  fillSelect($('riderSel'), r.data.riders, 'Rider');
+  $('actorMeta').textContent = `${r.data.riders.length} riders · ${r.data.restaurants.length} kitchens · ${r.data.customers.length} customers`;
+  drawActors(); rerender();
+  return true;
+}
+
+// ---------------------------------------------------------------- customer
+$('placeOrder').onclick = async () => {
+  if (!need(st.actors, 'Create test actors first')) return;
+  const custIdx = +$('custSel').value, restIdx = +$('restSel').value;
+  const body = { restaurant_id: actor('restaurants', restIdx).id, items: [{ name: $('itemName').value || 'Item', price: +$('itemPrice').value, qty: +$('itemQty').value }] };
+  const key = crypto.randomUUID();
+  const r = await api('POST', '/api/orders', body, actor('customers', custIdx).token, { 'idempotency-key': key });
+  if (r.status !== 201) return toast(r.data?.error?.message ?? 'Order failed', true);
+  const o = applyOrder(r.data);
+  Object.assign(o, { custIdx, restIdx, key, body });
+  select(o.id);
+  toast(`Order placed: ₹${o.total}. Pay it next.`);
+};
+$('resend').onclick = async () => {
+  const o = cur(); if (!need(o, 'Place an order first')) return;
+  const r = await api('POST', '/api/orders', o.body, actor('customers', o.custIdx).token, { 'idempotency-key': o.key });
+  toast(r.status === 200 && r.data.id === o.id ? `Replayed: same order ${short(o.id)}, no duplicate created` : `Unexpected ${r.status}`, r.status !== 200);
+};
+
+async function sign(raw, secret) {
+  const enc = new TextEncoder(), t = Math.floor(Date.now() / 1000);
+  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
+  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(`${t}.${raw}`)));
+  return `t=${t},v1=${[...mac].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
+}
+async function webhook(raw, secret) {
+  if (!crypto.subtle) { toast('Signing needs a secure context (https or localhost)', true); return null; }
+  return api('POST', '/api/payments/webhook', raw, null, { 'x-signature': await sign(raw, secret) });
+}
+$('pay').onclick = async () => {
+  const o = cur(); if (!need(o, 'Place an order first')) return;
+  o.lastPayment = JSON.stringify({ id: 'evt_' + crypto.randomUUID(), type: 'payment.succeeded', data: { order_id: o.id, amount: o.total } });
+  const r = await webhook(o.lastPayment, $('secret').value);
+  if (r?.status === 200) { applyOrder({ id: o.id, payment_status: r.data.outcome === 'applied' || r.data.outcome === 'already_paid' ? 'PAID' : undefined }); rerender(); toast(`Payment ${r.data.outcome}`); }
+  else if (r) toast(r.data?.error?.message ?? 'Payment rejected', true);
+};
+$('replay').onclick = async () => {
+  const o = cur(); if (!need(o?.lastPayment, 'Pay the order first')) return;
+  const r = await webhook(o.lastPayment, $('secret').value);
+  if (r) toast(r.status === 409 ? 'Replay rejected: 409 WEBHOOK_REPLAYED' : `Unexpected ${r.status}`, r.status !== 409);
+};
+$('forge').onclick = async () => {
+  const o = cur(); if (!need(o, 'Place an order first')) return;
+  const raw = JSON.stringify({ id: 'evt_' + crypto.randomUUID(), type: 'payment.succeeded', data: { order_id: o.id, amount: o.total } });
+  const r = await webhook(raw, 'whsec_attacker_guess');
+  if (r) toast(r.status === 401 ? 'Forged webhook rejected: 401 INVALID_SIGNATURE' : `Unexpected ${r.status}`, r.status !== 401);
+};
+
+async function move(status, token) {
+  const o = cur(); if (!need(o, 'Place an order first')) return;
+  const r = await api('POST', `/api/orders/${o.id}/status`, { status }, token);
+  if (r.status === 200) { applyOrder(r.data); rerender(); }
+  else toast(r.data?.error ? `${r.data.error.code}: ${r.data.error.message}` : `Failed (${r.status})`, true);
+  return r;
+}
+$('custCancel').onclick = () => { const o = cur(); if (o) move('CANCELLED', actor('customers', o.custIdx).token); };
+
+// ---------------------------------------------------------------- kitchen
+$('accept').onclick = () => { const o = cur(); if (o) move('ACCEPTED', actor('restaurants', o.restIdx).token); };
+$('ready').onclick = () => { const o = cur(); if (o) move('READY', actor('restaurants', o.restIdx).token); };
+
+// ---------------------------------------------------------------- riders
+const selRider = () => st.actors?.riders[+$('riderSel').value];
+$('riderSel').onchange = () => { renderOffers(); refreshRiderState(); };
+
+async function pollOffers() {
+  if (!st.actors) return;
+  await Promise.all(st.actors.riders.slice(0, 40).map(async (r) => {
+    const res = await api('GET', `/api/riders/${r.id}/offers`, undefined, r.token, {}, true);
+    for (const f of res.data?.offers ?? []) {
+      if (!st.offersSeen.has(f.offer_id)) {
+        st.offersSeen.set(f.offer_id, { offer: f, riderId: r.id, until: Date.parse(f.expires_at) });
+        log('api', `offer to rider ${riderNo(r.id)} · ${f.distance_m} m${f.batched ? ' · batched' : ''}`, 200, f);
+        if (st.orders.has(f.order_id)) { $('riderSel').value = String(st.actors.riders.indexOf(r)); refreshRiderState(); }
+      }
+    }
+  }));
+  renderOffers(); refreshRiderMarkers();
+}
+function renderOffers() {
+  const r = selRider(), box = $('offers'); box.innerHTML = '';
+  if (!r) return box.append(el('div', { class: 'empty' }, 'Create test actors first'));
+  const mine = [...st.offersSeen.values()].filter((o) => o.riderId === r.id && !o.done && Date.now() - o.until < 60000);
+  if (!mine.length) return box.append(el('div', { class: 'empty' }, 'No offers for this rider'));
+  for (const o of mine) {
+    const left = Math.max(0, o.until - Date.now()), expired = left === 0;
+    box.append(el('div', { class: 'offer' + (expired ? ' expired' : '') },
+      el('div', {}, `Order ${short(o.offer.order_id)}`, el('small', {}, ` · ${o.offer.distance_m} m · ${expired ? 'expired' : Math.ceil(left / 1000) + ' s left'}`)),
+      el('div', { class: 'actions' },
+        el('button', { type: 'button', class: expired ? '' : 'primary', onclick: () => acceptOffer(r, o) }, expired ? 'Accept late' : 'Accept'),
+        expired ? null : el('button', { type: 'button', onclick: () => rejectOffer(r, o) }, 'Decline')),
+      el('div', { class: 'timer' }, el('i', { style: `transform:scaleX(${(left / 30000).toFixed(3)})` }))));
+  }
+}
+async function acceptOffer(r, o) {
+  const res = await api('POST', `/api/riders/${r.id}/offers/${o.offer.offer_id}/accept`, undefined, r.token);
+  o.done = res.status === 200 || res.status === 409;
+  if (res.status === 200) { applyOrder(res.data.order); toast(`Rider ${riderNo(r.id)} has order ${short(o.offer.order_id)}`); }
+  else toast(res.data?.error ? `${res.data.error.code}: ${res.data.error.message}` : 'Accept failed', true);
+  refreshRiderState(); renderOffers(); rerender();
+}
+async function rejectOffer(r, o) {
+  const res = await api('POST', `/api/riders/${r.id}/offers/${o.offer.offer_id}/reject`, undefined, r.token);
+  o.done = true;
+  if (res.status === 200) toast('Declined: the order moves to the next rider');
+  renderOffers();
+}
+async function refreshRiderState() {
+  const r = selRider(); if (!r) return;
+  const res = await api('GET', `/api/riders/${r.id}`, undefined, r.token, {}, true);
+  if (res.status === 200) {
+    st.riderLoad.set(r.id, res.data.load);
+    $('riderMeta').textContent = `load ${res.data.load}/${res.data.capacity} · ${res.data.online ? 'online' : 'offline'}`;
+    refreshRiderMarkers();
+  }
+}
+$('pickup').onclick = async () => { const o = cur(); const r = o && st.actors.riders.find((x) => x.id === o.rider_id); if (need(r, 'No rider has this order yet')) await move('PICKED_UP', r.token); refreshRiderState(); };
+$('deliver').onclick = async () => { const o = cur(); const r = o && st.actors.riders.find((x) => x.id === o.rider_id); if (need(r, 'No rider has this order yet')) await move('DELIVERED', r.token); refreshRiderState(); };
+
+// Drive: move the order's rider toward its next stop, pinging as it goes
+$('drive').onclick = () => {
+  st.drive = !st.drive;
+  $('drive').setAttribute('aria-pressed', String(st.drive));
+  $('drive').textContent = st.drive ? 'Stop driving' : 'Drive to next stop';
+};
+async function driveTick() {
+  const o = cur();
+  if (!st.drive || !o?.rider_id || !['READY', 'PICKED_UP'].includes(o.status)) return;
+  const r = st.actors.riders.find((x) => x.id === o.rider_id), p = st.riderPos.get(r.id);
+  const target = o.status === 'READY' ? o.pickup : o.dropoff;
+  const dLat = (target.lat - p.lat) * 111320, dLng = (target.lng - p.lng) * 111320 * Math.cos((p.lat * Math.PI) / 180);
+  const dist = Math.hypot(dLat, dLng), step = Math.min(1, 120 / Math.max(dist, 1));
+  const next = { lat: p.lat + (target.lat - p.lat) * step, lng: p.lng + (target.lng - p.lng) * step };
+  st.riderPos.set(r.id, next);
+  await api('POST', `/api/riders/${r.id}/location`, next, r.token, {}, true);
+  if (dist < 40) { st.drive = false; $('drive').click(); $('drive').click(); toast(o.status === 'READY' ? 'At the kitchen: mark picked up' : 'At the door: mark delivered'); }
+  rerender();
+}
+async function keepAlive() {
+  if (!st.actors || !$('keepAlive').checked) return;
+  const driving = st.drive ? cur()?.rider_id : null;
+  await Promise.all(st.actors.riders.filter((r) => r.id !== driving).map((r) => api('POST', `/api/riders/${r.id}/location`, st.riderPos.get(r.id), r.token, {}, true)));
+}
+
+// ---------------------------------------------------------------- demo pipeline
+// One order parked at every stage, plus the idempotency and webhook checks, all through the real API.
+async function newOrder(custIdx, restIdx, name, price, qty) {
+  const body = { restaurant_id: actor('restaurants', restIdx).id, items: [{ name, price, qty }] };
+  const key = crypto.randomUUID();
+  const r = await api('POST', '/api/orders', body, actor('customers', custIdx).token, { 'idempotency-key': key });
+  if (r.status !== 201) throw new Error(r.data?.error?.message ?? 'order failed');
+  return Object.assign(applyOrder(r.data), { custIdx, restIdx, key, body });
+}
+async function payOrder(o) {
+  o.lastPayment = JSON.stringify({ id: 'evt_' + crypto.randomUUID(), type: 'payment.succeeded', data: { order_id: o.id, amount: o.total } });
+  const r = await webhook(o.lastPayment, $('secret').value);
+  if (r?.status !== 200) throw new Error('payment was rejected: check the webhook secret');
+  applyOrder({ id: o.id, payment_status: 'PAID' });
+}
+async function setStatus(o, status, token) {
+  const r = await api('POST', `/api/orders/${o.id}/status`, { status }, token);
+  if (r.status !== 200) throw new Error(`${status}: ${r.data?.error?.code ?? r.status}`);
+  applyOrder(r.data);
+}
+async function waitOffer(o) {
+  for (let i = 0; i < 40; i++) {
+    const hits = await Promise.all(st.actors.riders.map(async (r) =>
+      ({ r, f: (await api('GET', `/api/riders/${r.id}/offers`, undefined, r.token, {}, true)).data?.offers?.find((x) => x.order_id === o.id) })));
+    const hit = hits.find((h) => h.f);
+    if (hit) return hit;
+    await new Promise((ok) => setTimeout(ok, 500));
+  }
+  throw new Error('no rider offer arrived within 20 s');
+}
+async function assignRider(o) {
+  const { r, f } = await waitOffer(o);
+  const res = await api('POST', `/api/riders/${r.id}/offers/${f.offer_id}/accept`, undefined, r.token);
+  if (res.status !== 200) throw new Error(`accept: ${res.data?.error?.code ?? res.status}`);
+  st.offersSeen.set(f.offer_id, { offer: f, riderId: r.id, until: Date.parse(f.expires_at), done: true });
+  applyOrder(res.data.order);
+  return r;
+}
+async function moveRider(r, p) {
+  st.riderPos.set(r.id, { ...p });
+  await api('POST', `/api/riders/${r.id}/location`, p, r.token, {}, true);
+}
+$('seedDemo').onclick = async () => {
+  const btn = $('seedDemo'); btn.disabled = true;
+  try {
+    if (!(await createActors({ riders: 6, restaurants: 2, customers: 3, near: near(), rider_capacity: 2 }))) return;
+    toast('Loading demo pipeline…');
+    // Park riders at the kitchens so dispatch picks them over riders still online from earlier runs
+    await Promise.all(st.actors.riders.map((r, i) => {
+      const k = actor('restaurants', i % 2).location;
+      return moveRider(r, { lat: k.lat + 0.0003 * (i >> 1), lng: k.lng + 0.0003 * (i >> 1) });
+    }));
+    const K = (o) => actor('restaurants', o.restIdx).token, C = (o) => actor('customers', o.custIdx).token;
+    const cooked = async (o) => { await payOrder(o); await setStatus(o, 'ACCEPTED', K(o)); await setStatus(o, 'READY', K(o)); };
+
+    // Placed, awaiting payment. A client retry returns the same order; a forged payment gets 401.
+    const placed = await newOrder(0, 0, 'Masala dosa', 120, 2);
+    await api('POST', '/api/orders', placed.body, C(placed), { 'idempotency-key': placed.key });
+    await webhook(JSON.stringify({ id: 'evt_' + crypto.randomUUID(), type: 'payment.succeeded', data: { order_id: placed.id, amount: placed.total } }), 'whsec_attacker_guess');
+    // Cancelled by the customer before the kitchen accepted
+    const cancelled = await newOrder(1, 1, 'Paneer roll', 140, 1);
+    await setStatus(cancelled, 'CANCELLED', C(cancelled));
+    // Paid and accepted, kitchen cooking. Replaying the same payment event gets 409.
+    const cooking = await newOrder(2, 0, 'Veg biryani', 220, 1);
+    await payOrder(cooking); await webhook(cooking.lastPayment, $('secret').value);
+    await setStatus(cooking, 'ACCEPTED', K(cooking));
+    // Delivered end to end
+    const done = await newOrder(0, 1, 'Idli vada', 80, 3);
+    await cooked(done); const r1 = await assignRider(done);
+    await moveRider(r1, done.pickup); await setStatus(done, 'PICKED_UP', r1.token);
+    await moveRider(r1, done.dropoff); await setStatus(done, 'DELIVERED', r1.token);
+    // Picked up, rider on the way to the customer
+    const enRoute = await newOrder(1, 0, 'Chole bhature', 160, 2);
+    await cooked(enRoute); const r2 = await assignRider(enRoute);
+    await moveRider(r2, enRoute.pickup); await setStatus(enRoute, 'PICKED_UP', r2.token);
+    // Ready, rider assigned and heading to the kitchen
+    const toKitchen = await newOrder(2, 1, 'Thali', 250, 1);
+    await cooked(toKitchen); await assignRider(toKitchen);
+    // Ready, offer waiting on a rider: the 30 s countdown shows in the Rider panel
+    const offered = await newOrder(0, 0, 'Filter coffee', 40, 4);
+    await cooked(offered); await waitOffer(offered);
+
+    select(toKitchen.id);
+    toast('Demo loaded: one order at every stage. Click an order above, or press Drive.');
+  } catch (err) {
+    toast(`Demo stopped: ${err.message}`, true);
+  } finally {
+    btn.disabled = false; rerender(); refreshRiderState();
+  }
+};
+
+// ---------------------------------------------------------------- support
+$('ask').onclick = async () => {
+  const o = cur(); if (!need(o, 'Place an order first')) return;
+  const r = await api('POST', '/api/support/ask', { question: $('question').value, order_id: o.id }, actor('customers', o.custIdx).token);
+  const box = $('answer'); box.hidden = false; box.innerHTML = '';
+  if (r.status !== 200) return box.append(r.data?.error?.message ?? 'Support failed');
+  box.append(el('p', {}, r.data.answer), el('small', {}, `Answered by ${r.data.source === 'llm' ? 'Claude' : 'rules'} from ${r.data.tools_used.join(', ')} · delay: ${r.data.facts.delay.reason.toLowerCase().replaceAll('_', ' ')}`));
+};
+
+// ---------------------------------------------------------------- health and invariants
+async function checkHealth() {
+  const r = await api('GET', '/health', undefined, null, {}, true);
+  const p = $('healthPill'); p.className = 'pill ' + (r.status === 200 ? 'good' : 'bad');
+  p.lastChild.textContent = r.status === 200 ? 'Server up' : 'Server down';
+}
+async function checkIntegrity(loud) {
+  const r = await api('GET', '/api/eval/integrity', undefined, null, {}, !loud);
+  const p = $('integrityPill');
+  if (r.status !== 200) { p.className = 'pill'; p.lastChild.textContent = 'Invariants: eval hooks off'; return; }
+  const bad = Object.entries(r.data).filter(([k, v]) => typeof v === 'number' && v > 0);
+  p.className = 'pill ' + (r.data.ok ? 'good' : 'bad');
+  p.lastChild.textContent = r.data.ok ? 'Invariants: 0 violations' : `Invariants: ${bad.map(([k, v]) => `${v} ${k.replaceAll('_', ' ')}`).join(', ')}`;
+}
+$('healthPill').onclick = checkHealth;
+$('integrityPill').onclick = () => checkIntegrity(true);
+$('clearLog').onclick = () => ($('log').innerHTML = '');
+window.addEventListener('resize', renderMetro);
+
+checkHealth(); checkIntegrity(); renderMetro(); renderOffers();
+setInterval(pollOffers, 1000);
+setInterval(driveTick, 1000);
+setInterval(keepAlive, 5000);
+setInterval(checkIntegrity, 5000);
+setInterval(renderOffers, 500);
+</script>
+</body>
+</html>
