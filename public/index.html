@@ -191,10 +191,10 @@
         <div id="adminCredentials">
           <label class="field">Admin email<input type="email" id="adminEmail" value="admin@tomato.local" autocomplete="username"></label>
           <label class="field">Admin password<input type="password" id="adminPassword" autocomplete="current-password"></label>
-          <button class="primary" id="adminSignIn" type="button">Sign in and load orders</button>
+          <button class="primary" id="adminSignIn" type="button">Sign in</button>
         </div>
         <button id="adminSignOut" type="button" hidden>Sign out</button>
-        <p class="hint">Existing orders load automatically after admin sign-in. The demo button below creates new test data.</p>
+        <p class="hint">Saved orders load after sign-in. Create test actors to enable new orders and the full rider simulator.</p>
       </div>
     </section>
     <section class="panel">
@@ -211,7 +211,6 @@
           <label class="field">Capacity<input type="number" id="cap" value="2" min="1" max="10"></label>
         </div>
         <button class="primary" id="createActors" type="button">Create test actors</button>
-        <button id="seedDemo" type="button" title="New actors plus one order parked at every stage">Load demo pipeline</button>
         <label class="hint"><input type="checkbox" id="keepAlive" checked> Keep riders online (ping every 5 s)</label>
         <details>
           <summary>Payment provider secret</summary>
@@ -224,8 +223,8 @@
       <header><span class="line"></span><h2>Customer</h2><span class="meta">places, pays, tracks</span></header>
       <div class="body">
         <div class="row">
-          <label class="field">Customer<select id="custSel"></select></label>
-          <label class="field">Kitchen<select id="restSel"></select></label>
+          <label class="field">Customer<select id="custSel"><option value="">Create test actors first</option></select></label>
+          <label class="field">Kitchen<select id="restSel"><option value="">Create test actors first</option></select></label>
         </div>
         <div class="row">
           <label class="field" style="flex:2">Item<input type="text" id="itemName" value="Masala dosa"></label>
@@ -261,7 +260,7 @@
     <section class="panel" data-role="rider">
       <header><span class="line"></span><h2>Rider</h2><span class="meta" id="riderMeta"></span></header>
       <div class="body">
-        <label class="field">Rider<select id="riderSel"></select></label>
+        <label class="field">Rider<select id="riderSel"><option value="">Create test actors first</option></select></label>
         <div class="offers" id="offers"><div class="empty">No offers for this rider</div></div>
         <div class="actions">
           <button id="drive" type="button" aria-pressed="false">Drive to next stop</button>
@@ -635,8 +634,10 @@ $('placeOrder').onclick = async () => {
   toast(`Order placed: ₹${o.total}. Pay it next.`);
 };
 $('resend').onclick = async () => {
-  const o = cur(); if (!need(o, 'Place an order first')) return;
-  const r = await api('POST', '/api/orders', o.body, actor('customers', o.custIdx).token, { 'idempotency-key': o.key });
+  const o = cur(); if (!need(o?.body && o.key, 'Resend is available for orders created in this session')) return;
+  const token = actor('customers', o.custIdx)?.token;
+  if (!need(token, 'Create test actors first')) return;
+  const r = await api('POST', '/api/orders', o.body, token, { 'idempotency-key': o.key });
   toast(r.status === 200 && r.data.id === o.id ? `Replayed: same order ${short(o.id)}, no duplicate created` : `Unexpected ${r.status}`, r.status !== 200);
 };
 
@@ -671,16 +672,18 @@ $('forge').onclick = async () => {
 
 async function move(status, token) {
   const o = cur(); if (!need(o, 'Place an order first')) return;
+  if (!need(token, 'Sign in as admin or create test actors first')) return;
   const r = await api('POST', `/api/orders/${o.id}/status`, { status }, token);
   if (r.status === 200) { applyOrder(r.data); rerender(); }
   else toast(r.data?.error ? `${r.data.error.code}: ${r.data.error.message}` : `Failed (${r.status})`, true);
   return r;
 }
-$('custCancel').onclick = () => { const o = cur(); if (o) move('CANCELLED', actor('customers', o.custIdx).token); };
+const orderToken = (o, kind, index) => o?.persisted ? st.adminToken : actor(kind, index)?.token;
+$('custCancel').onclick = () => { const o = cur(); if (o) move('CANCELLED', orderToken(o, 'customers', o.custIdx)); };
 
 // ---------------------------------------------------------------- kitchen
-$('accept').onclick = () => { const o = cur(); if (o) move('ACCEPTED', actor('restaurants', o.restIdx).token); };
-$('ready').onclick = () => { const o = cur(); if (o) move('READY', actor('restaurants', o.restIdx).token); };
+$('accept').onclick = () => { const o = cur(); if (o) move('ACCEPTED', orderToken(o, 'restaurants', o.restIdx)); };
+$('ready').onclick = () => { const o = cur(); if (o) move('READY', orderToken(o, 'restaurants', o.restIdx)); };
 
 // ---------------------------------------------------------------- riders
 const selRider = () => st.actors?.riders[+$('riderSel').value];
@@ -737,8 +740,20 @@ async function refreshRiderState() {
     refreshRiderMarkers();
   }
 }
-$('pickup').onclick = async () => { const o = cur(); const r = o && st.actors.riders.find((x) => x.id === o.rider_id); if (need(r, 'No rider has this order yet')) await move('PICKED_UP', r.token); refreshRiderState(); };
-$('deliver').onclick = async () => { const o = cur(); const r = o && st.actors.riders.find((x) => x.id === o.rider_id); if (need(r, 'No rider has this order yet')) await move('DELIVERED', r.token); refreshRiderState(); };
+$('pickup').onclick = async () => {
+  const o = cur();
+  if (!need(o?.rider_id, 'No rider has this order yet')) return;
+  const r = st.actors?.riders.find((x) => x.id === o.rider_id);
+  await move('PICKED_UP', o.persisted ? st.adminToken : r?.token);
+  refreshRiderState();
+};
+$('deliver').onclick = async () => {
+  const o = cur();
+  if (!need(o?.rider_id, 'No rider has this order yet')) return;
+  const r = st.actors?.riders.find((x) => x.id === o.rider_id);
+  await move('DELIVERED', o.persisted ? st.adminToken : r?.token);
+  refreshRiderState();
+};
 
 // Drive: move the order's rider toward its next stop, pinging as it goes
 $('drive').onclick = () => {
@@ -749,13 +764,22 @@ $('drive').onclick = () => {
 async function driveTick() {
   const o = cur();
   if (!st.drive || !o?.rider_id || !['READY', 'PICKED_UP'].includes(o.status)) return;
-  const r = st.actors.riders.find((x) => x.id === o.rider_id), p = st.riderPos.get(r.id);
+  const r = st.actors?.riders.find((x) => x.id === o.rider_id);
+  const p = st.riderPos.get(o.rider_id);
+  const token = o.persisted ? st.adminToken : r?.token;
+  if (!p || !token) {
+    st.drive = false;
+    $('drive').setAttribute('aria-pressed', 'false');
+    $('drive').textContent = 'Drive to next stop';
+    toast('No live rider location is available for this order', true);
+    return;
+  }
   const target = o.status === 'READY' ? o.pickup : o.dropoff;
   const dLat = (target.lat - p.lat) * 111320, dLng = (target.lng - p.lng) * 111320 * Math.cos((p.lat * Math.PI) / 180);
   const dist = Math.hypot(dLat, dLng), step = Math.min(1, 120 / Math.max(dist, 1));
   const next = { lat: p.lat + (target.lat - p.lat) * step, lng: p.lng + (target.lng - p.lng) * step };
-  st.riderPos.set(r.id, next);
-  await api('POST', `/api/riders/${r.id}/location`, next, r.token, {}, true);
+  st.riderPos.set(o.rider_id, next);
+  await api('POST', `/api/riders/${o.rider_id}/location`, next, token, {}, true);
   if (dist < 40) { st.drive = false; $('drive').click(); $('drive').click(); toast(o.status === 'READY' ? 'At the kitchen: mark picked up' : 'At the door: mark delivered'); }
   rerender();
 }
@@ -765,101 +789,12 @@ async function keepAlive() {
   await Promise.all(st.actors.riders.filter((r) => r.id !== driving).map((r) => api('POST', `/api/riders/${r.id}/location`, st.riderPos.get(r.id), r.token, {}, true)));
 }
 
-// ---------------------------------------------------------------- demo pipeline
-// One order parked at every stage, plus the idempotency and webhook checks, all through the real API.
-async function newOrder(custIdx, restIdx, name, price, qty) {
-  const body = { restaurant_id: actor('restaurants', restIdx).id, items: [{ name, price, qty }] };
-  const key = crypto.randomUUID();
-  const r = await api('POST', '/api/orders', body, actor('customers', custIdx).token, { 'idempotency-key': key });
-  if (r.status !== 201) throw new Error(r.data?.error?.message ?? 'order failed');
-  return Object.assign(applyOrder(r.data), { custIdx, restIdx, key, body });
-}
-async function payOrder(o) {
-  o.lastPayment = JSON.stringify({ id: 'evt_' + crypto.randomUUID(), type: 'payment.succeeded', data: { order_id: o.id, amount: o.total } });
-  const r = await webhook(o.lastPayment, $('secret').value);
-  if (r?.status !== 200) throw new Error('payment was rejected: check the webhook secret');
-  applyOrder({ id: o.id, payment_status: 'PAID' });
-}
-async function setStatus(o, status, token) {
-  const r = await api('POST', `/api/orders/${o.id}/status`, { status }, token);
-  if (r.status !== 200) throw new Error(`${status}: ${r.data?.error?.code ?? r.status}`);
-  applyOrder(r.data);
-}
-async function waitOffer(o) {
-  for (let i = 0; i < 40; i++) {
-    const hits = await Promise.all(st.actors.riders.map(async (r) =>
-      ({ r, f: (await api('GET', `/api/riders/${r.id}/offers`, undefined, r.token, {}, true)).data?.offers?.find((x) => x.order_id === o.id) })));
-    const hit = hits.find((h) => h.f);
-    if (hit) return hit;
-    await new Promise((ok) => setTimeout(ok, 500));
-  }
-  throw new Error('no rider offer arrived within 20 s');
-}
-async function assignRider(o) {
-  const { r, f } = await waitOffer(o);
-  const res = await api('POST', `/api/riders/${r.id}/offers/${f.offer_id}/accept`, undefined, r.token);
-  if (res.status !== 200) throw new Error(`accept: ${res.data?.error?.code ?? res.status}`);
-  st.offersSeen.set(f.offer_id, { offer: f, riderId: r.id, until: Date.parse(f.expires_at), done: true });
-  applyOrder(res.data.order);
-  return r;
-}
-async function moveRider(r, p) {
-  st.riderPos.set(r.id, { ...p });
-  await api('POST', `/api/riders/${r.id}/location`, p, r.token, {}, true);
-}
-$('seedDemo').onclick = async () => {
-  const btn = $('seedDemo'); btn.disabled = true;
-  try {
-    if (!(await createActors({ riders: 6, restaurants: 2, customers: 3, near: near(), rider_capacity: 2 }))) return;
-    toast('Loading demo pipeline…');
-    // Park riders at the kitchens so dispatch picks them over riders still online from earlier runs
-    await Promise.all(st.actors.riders.map((r, i) => {
-      const k = actor('restaurants', i % 2).location;
-      return moveRider(r, { lat: k.lat + 0.0003 * (i >> 1), lng: k.lng + 0.0003 * (i >> 1) });
-    }));
-    const K = (o) => actor('restaurants', o.restIdx).token, C = (o) => actor('customers', o.custIdx).token;
-    const cooked = async (o) => { await payOrder(o); await setStatus(o, 'ACCEPTED', K(o)); await setStatus(o, 'READY', K(o)); };
-
-    // Placed, awaiting payment. A client retry returns the same order; a forged payment gets 401.
-    const placed = await newOrder(0, 0, 'Masala dosa', 120, 2);
-    await api('POST', '/api/orders', placed.body, C(placed), { 'idempotency-key': placed.key });
-    await webhook(JSON.stringify({ id: 'evt_' + crypto.randomUUID(), type: 'payment.succeeded', data: { order_id: placed.id, amount: placed.total } }), 'whsec_attacker_guess');
-    // Cancelled by the customer before the kitchen accepted
-    const cancelled = await newOrder(1, 1, 'Paneer roll', 140, 1);
-    await setStatus(cancelled, 'CANCELLED', C(cancelled));
-    // Paid and accepted, kitchen cooking. Replaying the same payment event gets 409.
-    const cooking = await newOrder(2, 0, 'Veg biryani', 220, 1);
-    await payOrder(cooking); await webhook(cooking.lastPayment, $('secret').value);
-    await setStatus(cooking, 'ACCEPTED', K(cooking));
-    // Delivered end to end
-    const done = await newOrder(0, 1, 'Idli vada', 80, 3);
-    await cooked(done); const r1 = await assignRider(done);
-    await moveRider(r1, done.pickup); await setStatus(done, 'PICKED_UP', r1.token);
-    await moveRider(r1, done.dropoff); await setStatus(done, 'DELIVERED', r1.token);
-    // Picked up, rider on the way to the customer
-    const enRoute = await newOrder(1, 0, 'Chole bhature', 160, 2);
-    await cooked(enRoute); const r2 = await assignRider(enRoute);
-    await moveRider(r2, enRoute.pickup); await setStatus(enRoute, 'PICKED_UP', r2.token);
-    // Ready, rider assigned and heading to the kitchen
-    const toKitchen = await newOrder(2, 1, 'Thali', 250, 1);
-    await cooked(toKitchen); await assignRider(toKitchen);
-    // Ready, offer waiting on a rider: the 30 s countdown shows in the Rider panel
-    const offered = await newOrder(0, 0, 'Filter coffee', 40, 4);
-    await cooked(offered); await waitOffer(offered);
-
-    select(toKitchen.id);
-    toast('Demo loaded: one order at every stage. Click an order above, or press Drive.');
-  } catch (err) {
-    toast(`Demo stopped: ${err.message}`, true);
-  } finally {
-    btn.disabled = false; rerender(); refreshRiderState();
-  }
-};
-
 // ---------------------------------------------------------------- support
 $('ask').onclick = async () => {
   const o = cur(); if (!need(o, 'Place an order first')) return;
-  const r = await api('POST', '/api/support/ask', { question: $('question').value, order_id: o.id }, actor('customers', o.custIdx).token);
+  const token = o.persisted ? st.adminToken : actor('customers', o.custIdx)?.token;
+  if (!need(token, 'Sign in as admin or create test actors first')) return;
+  const r = await api('POST', '/api/support/ask', { question: $('question').value, order_id: o.id }, token);
   const box = $('answer'); box.hidden = false; box.innerHTML = '';
   if (r.status !== 200) return box.append(r.data?.error?.message ?? 'Support failed');
   box.append(el('p', {}, r.data.answer), el('small', {}, `Answered by ${r.data.source === 'llm' ? 'Claude' : 'rules'} from ${r.data.tools_used.join(', ')} · delay: ${r.data.facts.delay.reason.toLowerCase().replaceAll('_', ' ')}`));

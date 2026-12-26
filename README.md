@@ -37,12 +37,8 @@ not a product UI.
 
 Sign in with the configured admin email and password to load saved orders. The order list is restored
 automatically on page reload while the browser tab session is active; this does not create new data.
-Use **Load demo pipeline** only when you want to create fresh test actors and sample orders.
-
-**Load demo pipeline** fills it in one click, through the real API: new actors, then one order parked at
-each stage (placed and unpaid, cancelled, accepted, delivered, picked up, ready with a rider heading to
-the kitchen, and ready with an offer counting down). It also sends an idempotent retry, a replayed
-payment (409) and a forged payment (401), so the log shows those rejections. Or drive it step by step:
+Saved orders can be tracked and managed with admin permissions. Select **Create test actors** to enable
+the full customer, kitchen, and rider simulation; this creates test users in the database.
 
 1. **Create test actors** (riders, kitchens, customers near a point). Riders keep pinging every 5 s.
 2. **Customer:** place an order, resend the same request (same Idempotency-Key, same order back), pay
