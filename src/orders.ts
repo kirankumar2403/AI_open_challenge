@@ -240,15 +240,22 @@ export async function orderRoutes(app: FastifyInstance) {
     onRequest: auth(),
     schema: {
       tags: ['orders'], summary: 'List my orders (customer, restaurant, rider) or all orders (admin)', security: [{ bearer: [] }],
-      querystring: { type: 'object', properties: { status: { type: 'string', enum: STATUSES }, limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 } } },
+      querystring: { type: 'object', properties: {
+        status: { type: 'string', enum: STATUSES },
+        limit: { type: 'integer', minimum: 1, maximum: 200, default: 50 },
+        offset: { type: 'integer', minimum: 0, default: 0 },
+      } },
     },
   }, async (req) => {
-    const { status, limit } = req.query as { status?: string; limit: number };
+    const { status, limit, offset } = req.query as { status?: string; limit: number; offset: number };
     const col = { customer: 'customer_id', restaurant: 'restaurant_id', rider: 'rider_id', admin: null }[req.user.role];
     const where = [col && `${col} = $3`, '($1::text IS NULL OR status = $1)'].filter(Boolean).join(' AND ');
     const params: unknown[] = [status ?? null, limit];
     if (col) params.push(req.user.sub);
-    const { rows } = await pool.query(`SELECT * FROM orders WHERE ${where} ORDER BY created_at DESC LIMIT $2`, params);
+    const { rows } = await pool.query(
+      `SELECT * FROM orders WHERE ${where} ORDER BY created_at DESC, id DESC LIMIT $2 OFFSET $${params.length + 1}`,
+      [...params, offset],
+    );
     return { orders: rows.map(orderJson) };
   });
 

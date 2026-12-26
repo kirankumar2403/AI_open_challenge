@@ -35,6 +35,10 @@ Create the test database once: `docker compose exec postgres psql -U postgres -c
 Open `http://localhost:3000/` with `EVAL_ENABLED=true`. It is a dev tool for checking the API by hand,
 not a product UI.
 
+Sign in with the configured admin email and password to load saved orders. The order list is restored
+automatically on page reload while the browser tab session is active; this does not create new data.
+Use **Load demo pipeline** only when you want to create fresh test actors and sample orders.
+
 **Load demo pipeline** fills it in one click, through the real API: new actors, then one order parked at
 each stage (placed and unpaid, cancelled, accepted, delivered, picked up, ready with a rider heading to
 the kitchen, and ready with an offer counting down). It also sends an idempotent retry, a replayed
@@ -49,8 +53,8 @@ payment (409) and a forged payment (401), so the log shows those rejections. Or 
 5. **Support:** ask "where is my order?" against the selected order.
 
 The top bar shows `/api/eval/integrity` (double assignment and over-capacity checks) every 5 s. The page
-keeps test tokens and the webhook secret in the browser, so serve it only on eval deployments. The map
-loads Leaflet and OpenStreetMap tiles from the internet.
+keeps test tokens, the admin token for the current tab session, and the webhook secret in the browser,
+so serve it only on eval deployments. The map loads Leaflet and OpenStreetMap tiles from the internet.
 
 ### Environment
 

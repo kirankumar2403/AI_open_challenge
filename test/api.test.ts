@@ -64,6 +64,23 @@ describe('idempotent order creation', () => {
   });
 });
 
+describe('order listing', () => {
+  it('paginates admin results and keeps customer results scoped', async () => {
+    const a = await actors(0);
+    await order(a);
+    const { signToken } = await import('../src/auth.ts');
+    const admin = signToken({ sub: randomUUID(), role: 'admin' });
+    const all = await api('GET', '/api/orders?limit=200&offset=0', undefined, admin);
+    const page = await api('GET', '/api/orders?limit=2&offset=1', undefined, admin);
+    expect(all.status).toBe(200);
+    expect(page.body.orders).toEqual(all.body.orders.slice(1, 3));
+
+    const own = await api('GET', '/api/orders?limit=200', undefined, a.customers[0].token);
+    expect(own.body.orders.length).toBeGreaterThan(0);
+    expect(own.body.orders.every((o: { customer_id: string }) => o.customer_id === a.customers[0].id)).toBe(true);
+  });
+});
+
 describe('state machine', () => {
   it('rejects illegal transitions and enforces who may move what', async () => {
     const a = await actors(0);

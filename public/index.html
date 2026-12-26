@@ -63,7 +63,7 @@
   .hint { color: var(--ink-3); font-size: 12.5px; }
 
   label.field { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--ink-2); min-width: 0; }
-  input[type=text], input[type=number], select { height: 34px; padding: 0 10px; border: 1px solid var(--rule); border-radius: var(--radius); background: #fff; width: 100%; min-width: 0; }
+  input[type=text], input[type=email], input[type=password], input[type=number], select { height: 34px; padding: 0 10px; border: 1px solid var(--rule); border-radius: var(--radius); background: #fff; width: 100%; min-width: 0; }
   input:hover, select:hover { border-color: #b4bfcd; }
   .row { display: flex; gap: 8px; align-items: flex-end; }
   .row > * { flex: 1; }
@@ -185,6 +185,18 @@
 
 <main class="layout">
   <section class="col side" aria-label="Actors">
+    <section class="panel">
+      <header><span class="line"></span><h2>Saved orders</h2><span class="meta" id="adminMeta">Admin sign-in required</span></header>
+      <div class="body">
+        <div id="adminCredentials">
+          <label class="field">Admin email<input type="email" id="adminEmail" value="admin@tomato.local" autocomplete="username"></label>
+          <label class="field">Admin password<input type="password" id="adminPassword" autocomplete="current-password"></label>
+          <button class="primary" id="adminSignIn" type="button">Sign in and load orders</button>
+        </div>
+        <button id="adminSignOut" type="button" hidden>Sign out</button>
+        <p class="hint">Existing orders load automatically after admin sign-in. The demo button below creates new test data.</p>
+      </div>
+    </section>
     <section class="panel">
       <header><span class="line"></span><h2>Test actors</h2><span class="meta" id="actorMeta">none yet</span></header>
       <div class="body">
@@ -308,6 +320,7 @@
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script>
+const API_BASE = 'https://ai-open-challenge.onrender.com';
 const $ = (id) => document.getElementById(id);
 const STATIONS = [
   { s: 'PLACED', label: 'Placed', owner: 'customer' },
@@ -320,6 +333,7 @@ const INK = { customer: '#1f5fd1', kitchen: '#985800', rider: '#0e7c52', muted: 
 
 const st = {
   actors: null,
+  adminToken: sessionStorage.getItem('adminToken'),
   orders: new Map(),      // id -> { id, status, total, custIdx, restIdx, key, body, lastPayment, rider_id, dispatch }
   sel: null,
   es: null,
@@ -461,8 +475,8 @@ function renderMetro() {
   const fact = (k, v) => f.append(el('span', {}, k + ' ', el('b', {}, v)));
   fact('Total', `₹${o.total}`);
   fact('Payment', o.paid ? 'paid' : 'pending');
-  fact('Customer', `${o.custIdx + 1}`);
-  fact('Kitchen', `${o.restIdx + 1}`);
+  fact('Customer', o.custIdx == null ? short(o.customer_id) : `${o.custIdx + 1}`);
+  fact('Kitchen', o.restIdx == null ? short(o.restaurant_id) : `${o.restIdx + 1}`);
   fact('Rider', o.rider_id ? `${riderNo(o.rider_id)}${o.batched ? ' (batched)' : ''}` : 'none yet');
   if (cancelled) f.append(el('span', { class: 'cancelled-note' }, o.cancel_reason || 'Cancelled'));
 }
@@ -479,14 +493,21 @@ function renderChips() {
 function applyOrder(data) {
   const o = st.orders.get(data.id) ?? {};
   if (data.status && data.status !== 'CANCELLED') o.lastLive = data.status;
+  if (data.status === 'CANCELLED' && !o.lastLive) {
+    const t = data.timestamps;
+    o.lastLive = t?.picked_up_at ? 'PICKED_UP' : t?.ready_at ? 'READY' : t?.accepted_at ? 'ACCEPTED' : 'PLACED';
+  }
   Object.assign(o, {
     id: data.id, status: data.status ?? o.status, total: data.total ?? o.total,
-    rider_id: data.rider_id !== undefined ? data.rider_id : o.rider_id,
+    customer_id: data.customer_id ?? o.customer_id, restaurant_id: data.restaurant_id ?? o.restaurant_id,
     pickup: data.pickup ?? o.pickup, dropoff: data.dropoff ?? o.dropoff,
+    rider_id: data.rider_id !== undefined ? data.rider_id : o.rider_id,
     paid: data.payment_status ? data.payment_status === 'PAID' : o.paid,
     eta: data.eta_seconds !== undefined ? data.eta_seconds : o.eta,
     batched: data.batched ?? o.batched, cancel_reason: data.cancel_reason ?? o.cancel_reason,
+    timestamps: data.timestamps ?? o.timestamps,
   });
+  if (data.rider?.location && data.rider_id) st.riderPos.set(data.rider_id, data.rider.location);
   st.orders.set(o.id, o);
   return o;
 }
@@ -497,7 +518,8 @@ function select(id) {
   st.sel = id;
   st.es?.close();
   const o = cur();
-  const token = actor('customers', o.custIdx).token;
+  const token = actor('customers', o.custIdx)?.token ?? st.adminToken;
+  if (!token) { toast('Sign in as admin or create test actors to view this order', true); return; }
   const es = new EventSource(`/api/orders/${id}/track?token=${encodeURIComponent(token)}`);
   st.es = es;
   const on = (name, fn) => es.addEventListener(name, (e) => { const d = JSON.parse(e.data); log('sse', `${name} · order ${short(id)}`, 0, d); fn(d); rerender(); });
@@ -518,6 +540,63 @@ function fillSelect(sel, items, label) {
   sel.innerHTML = '';
   items.forEach((_, i) => sel.append(el('option', { value: i }, `${label} ${i + 1}`)));
 }
+async function loadSavedOrders(token) {
+  const loaded = [];
+  const pageSize = 200;
+  for (let offset = 0; ; offset += pageSize) {
+    const r = await api('GET', `/api/orders?limit=${pageSize}&offset=${offset}`, undefined, token, {}, true);
+    if (r.status !== 200) {
+      if (r.status === 401 || r.status === 403) {
+        sessionStorage.removeItem('adminToken');
+        st.adminToken = null;
+        $('adminCredentials').hidden = false;
+        $('adminSignOut').hidden = true;
+        $('adminMeta').textContent = 'Admin sign-in required';
+      }
+      toast(r.data?.error?.message ?? 'Could not load saved orders', true);
+      return false;
+    }
+    loaded.push(...r.data.orders);
+    if (r.data.orders.length < pageSize) break;
+  }
+
+  for (const [id, o] of st.orders) if (o.persisted) st.orders.delete(id);
+  for (const data of loaded) Object.assign(applyOrder(data), { persisted: true, custIdx: null, restIdx: null });
+  $('adminMeta').textContent = `${loaded.length} saved orders`;
+  $('adminCredentials').hidden = true;
+  $('adminSignOut').hidden = false;
+  rerender();
+  if (loaded.length) select(loaded[0].id);
+  else toast('No saved orders found');
+  return true;
+}
+
+$('adminSignIn').onclick = async () => {
+  const r = await api('POST', '/api/auth/login', {
+    email: $('adminEmail').value,
+    password: $('adminPassword').value,
+  }, undefined, {}, true);
+  if (r.status !== 200) return toast(r.data?.error?.message ?? 'Admin sign-in failed', true);
+  if (r.data.role !== 'admin') return toast('This console requires an admin account', true);
+  st.adminToken = r.data.token;
+  sessionStorage.setItem('adminToken', st.adminToken);
+  $('adminPassword').value = '';
+  await loadSavedOrders(st.adminToken);
+};
+
+$('adminSignOut').onclick = () => {
+  sessionStorage.removeItem('adminToken');
+  st.adminToken = null;
+  st.es?.close();
+  st.es = null;
+  for (const [id, o] of st.orders) if (o.persisted) st.orders.delete(id);
+  if (st.sel && !st.orders.has(st.sel)) st.sel = null;
+  $('adminCredentials').hidden = false;
+  $('adminSignOut').hidden = true;
+  $('adminMeta').textContent = 'Admin sign-in required';
+  rerender();
+};
+
 const near = () => ({ lat: +$('nearLat').value, lng: +$('nearLng').value });
 $('createActors').onclick = async () => {
   if (await createActors({ riders: +$('nRiders').value, restaurants: +$('nRest').value, customers: +$('nCust').value, near: near(), rider_capacity: +$('cap').value }))
@@ -526,7 +605,10 @@ $('createActors').onclick = async () => {
 async function createActors(body) {
   const r = await api('POST', '/api/eval/actors', body);
   if (r.status !== 201) { toast(r.status === 404 ? 'Eval hooks are off: start the server with EVAL_ENABLED=true' : 'Could not create actors', true); return false; }
-  st.orders.clear(); st.offersSeen.clear(); st.sel = null; st.es?.close();
+  for (const [id, o] of st.orders) if (!o.persisted) st.orders.delete(id);
+  st.offersSeen.clear();
+  st.es?.close(); st.es = null;
+  if (st.sel && !st.orders.has(st.sel)) st.sel = null;
   st.actors = r.data;
   st.riderPos = new Map(r.data.riders.map((x) => [x.id, { ...x.location }]));
   st.riderLoad = new Map(r.data.riders.map((x) => [x.id, 0]));
@@ -535,6 +617,7 @@ async function createActors(body) {
   fillSelect($('riderSel'), r.data.riders, 'Rider');
   $('actorMeta').textContent = `${r.data.riders.length} riders · ${r.data.restaurants.length} kitchens · ${r.data.customers.length} customers`;
   drawActors(); rerender();
+  if (st.sel && st.orders.get(st.sel)?.persisted) select(st.sel);
   return true;
 }
 
@@ -802,6 +885,10 @@ $('clearLog').onclick = () => ($('log').innerHTML = '');
 window.addEventListener('resize', renderMetro);
 
 checkHealth(); checkIntegrity(); renderMetro(); renderOffers();
+if (st.adminToken) {
+  $('adminCredentials').hidden = true;
+  loadSavedOrders(st.adminToken);
+}
 setInterval(pollOffers, 1000);
 setInterval(driveTick, 1000);
 setInterval(keepAlive, 5000);
