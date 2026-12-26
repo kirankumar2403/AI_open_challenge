@@ -77,6 +77,21 @@ describe('dispatch under concurrency', () => {
 });
 
 describe('offer timeout and rejection', () => {
+  it('admin can accept an offer for a database rider', async () => {
+    const a = await actors(1);
+    const o = await readyOrder(a);
+    const rider = a.riders[0];
+    const { signToken } = await import('../src/auth.ts');
+    const admin = signToken({ sub: '00000000-0000-4000-8000-000000000001', role: 'admin' });
+    const offers = await waitFor(async () => {
+      const r = await api('GET', `/api/riders/${rider.id}/offers`, undefined, admin);
+      return r.body.offers.length ? r.body.offers : null;
+    });
+    const accepted = await api('POST', `/api/riders/${rider.id}/offers/${offers[0].offer_id}/accept`, undefined, admin);
+    expect(accepted.status).toBe(200);
+    expect(accepted.body.order).toMatchObject({ id: o.id, rider_id: rider.id });
+  });
+
   it('a late accept gets 409 OFFER_EXPIRED and the order moves to the next rider', async () => {
     const a = await actors(2);
     const o = await readyOrder(a);

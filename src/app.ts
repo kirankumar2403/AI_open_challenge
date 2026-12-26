@@ -73,7 +73,7 @@ export async function buildApp(opts: { logger?: boolean } = {}) {
     errorResponseBuilder: (_req, ctx) => new AppError(429, 'RATE_LIMITED', `Too many requests; retry in ${Math.ceil(ctx.ttl / 1000)}s`),
   });
 
-  // Verification console: a single static page, read per request so edits show without a restart
+  // Operations console: read per request so edits show without a restart
   app.get('/', { schema: { hide: true }, config: { rateLimit: false } }, async (_req, reply) =>
     reply.type('text/html; charset=utf-8').send(await readFile(new URL('../public/index.html', import.meta.url))),
   );

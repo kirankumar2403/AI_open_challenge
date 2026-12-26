@@ -164,6 +164,7 @@ const createBody = {
   type: 'object',
   required: ['restaurant_id'],
   properties: {
+    customer_id: { type: 'string', format: 'uuid' },
     restaurant_id: { type: 'string', format: 'uuid' },
     items: { type: 'array', maxItems: 100, items: item },
     total: { type: 'number', minimum: 0, maximum: 1000000, description: 'Used as the subtotal when items carry no prices' },
@@ -177,9 +178,9 @@ const idParam = { type: 'object', required: ['id'], properties: { id: { type: 's
 
 export async function orderRoutes(app: FastifyInstance) {
   app.post('/api/orders', {
-    onRequest: auth('customer'),
+    onRequest: auth('customer', 'admin'),
     schema: {
-      tags: ['orders'], summary: 'Place an order (idempotent per Idempotency-Key)', security: [{ bearer: [] }],
+      tags: ['orders'], summary: 'Place an order (admin may select a customer)', security: [{ bearer: [] }],
       headers: { type: 'object', required: ['idempotency-key'], properties: { 'idempotency-key': { type: 'string', minLength: 1, maxLength: 200 } } },
       body: createBody,
       response: { 201: orderSchema, 200: orderSchema, 400: errorSchema, 404: errorSchema, 422: errorSchema },
@@ -187,7 +188,8 @@ export async function orderRoutes(app: FastifyInstance) {
   }, async (req, reply) => {
     const b = req.body as any;
     const key = req.headers['idempotency-key'] as string;
-    const customer = req.user.sub;
+    const customer = req.user.role === 'admin' ? b.customer_id : req.user.sub;
+    if (!customer) throw badRequest('customer_id is required when an admin places an order');
     const hash = stableHash(b);
 
     const existing = async () => {
@@ -212,8 +214,11 @@ export async function orderRoutes(app: FastifyInstance) {
     const { rows: actors } = await pool.query(`SELECT id, role, lat, lng FROM users WHERE id = ANY($1)`, [[b.restaurant_id, customer]]);
     const restaurant = actors.find((a) => a.id === b.restaurant_id && a.role === 'restaurant');
     if (!restaurant) throw notFound('Restaurant');
-    const me = actors.find((a) => a.id === customer);
-    const drop = b.dropoff ?? b.delivery_location ?? (me?.lat != null ? { lat: me.lat, lng: me.lng } : null);
+    if (restaurant.lat == null || restaurant.lng == null) throw badRequest('Kitchen has no saved location');
+    const customerActor = actors.find((a) => a.id === customer && a.role === 'customer');
+    if (!customerActor) throw notFound('Customer');
+    const hasCustomerLocation = customerActor.lat != null && customerActor.lng != null;
+    const drop = b.dropoff ?? b.delivery_location ?? (hasCustomerLocation ? { lat: customerActor.lat, lng: customerActor.lng } : null);
     if (!drop) throw badRequest('dropoff {lat,lng} is required (no saved customer location)');
 
     const surge = await getSurge();
@@ -228,7 +233,7 @@ export async function orderRoutes(app: FastifyInstance) {
          ON CONFLICT (customer_id, idempotency_key) DO NOTHING RETURNING *`,
         [customer, restaurant.id, JSON.stringify(items), subtotal, fee, surge, total, restaurant.lat, restaurant.lng, drop.lat, drop.lng, key, hash],
       );
-      if (o) await recordEvent(c, o.id, 'PLACED', { by: 'customer', total });
+      if (o) await recordEvent(c, o.id, 'PLACED', { by: req.user.role, actor_id: req.user.sub, total });
       return o;
     });
     if (!created) return existing(); // lost a race with a concurrent request using the same key

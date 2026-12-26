@@ -109,6 +109,31 @@ export async function authRoutes(app: FastifyInstance) {
     }
     return { id: rows[0].id, role: rows[0].role, token: signToken({ sub: rows[0].id, role: rows[0].role }) };
   });
+
+  app.get('/api/admin/actors', {
+    onRequest: auth('admin'),
+    schema: { tags: ['admin'], summary: 'List customers, kitchens and riders for the admin console', security: [{ bearer: [] }] },
+  }, async () => {
+    const { rows } = await pool.query(`
+      SELECT u.id, u.role, u.name, u.lat, u.lng, r.capacity, r.load
+        FROM users u
+        LEFT JOIN riders r ON r.id = u.id
+       WHERE u.role IN ('customer', 'restaurant', 'rider')
+       ORDER BY u.role, u.name, u.id
+    `);
+    const at = (p: { lat: number | null; lng: number | null }) =>
+      p.lat == null || p.lng == null ? null : { lat: p.lat, lng: p.lng };
+    const customers = rows.filter((r) => r.role === 'customer').map((r) => ({ id: r.id, name: r.name, location: at(r) }));
+    const restaurants = rows.filter((r) => r.role === 'restaurant').map((r) => ({ id: r.id, name: r.name, location: at(r) }));
+    const riders = rows.filter((r) => r.role === 'rider').map((r) => ({
+      id: r.id,
+      name: r.name,
+      capacity: r.capacity,
+      load: r.load,
+      location: at(r),
+    }));
+    return { customers, restaurants, riders };
+  });
 }
 
 export async function createUser(u: { role: Role; name: string; email?: string; passwordHash?: string; lat?: number; lng?: number; capacity?: number }) {

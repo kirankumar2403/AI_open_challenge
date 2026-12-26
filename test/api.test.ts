@@ -65,11 +65,27 @@ describe('idempotent order creation', () => {
 });
 
 describe('order listing', () => {
-  it('paginates admin results and keeps customer results scoped', async () => {
+  it('loads database actors, creates for an admin-selected customer and paginates results', async () => {
     const a = await actors(0);
     await order(a);
     const { signToken } = await import('../src/auth.ts');
     const admin = signToken({ sub: randomUUID(), role: 'admin' });
+    const actorsList = await api('GET', '/api/admin/actors', undefined, admin);
+    expect(actorsList.status).toBe(200);
+    expect(actorsList.body.customers.some((c: { id: string }) => c.id === a.customers[0].id)).toBe(true);
+    expect(actorsList.body.restaurants.some((r: { id: string }) => r.id === a.restaurants[0].id)).toBe(true);
+    expect((await api('GET', '/api/admin/actors', undefined, a.customers[0].token)).status).toBe(403);
+
+    const missingCustomer = await api('POST', '/api/orders', { restaurant_id: a.restaurants[0].id }, admin, { 'idempotency-key': randomUUID() });
+    expect(missingCustomer.status).toBe(400);
+    const adminOrder = await api('POST', '/api/orders', {
+      customer_id: a.customers[0].id,
+      restaurant_id: a.restaurants[0].id,
+      items: [{ name: 'Admin order', price: 10, qty: 1 }],
+    }, admin, { 'idempotency-key': randomUUID() });
+    expect(adminOrder.status).toBe(201);
+    expect(adminOrder.body.customer_id).toBe(a.customers[0].id);
+
     const all = await api('GET', '/api/orders?limit=200&offset=0', undefined, admin);
     const page = await api('GET', '/api/orders?limit=2&offset=1', undefined, admin);
     expect(all.status).toBe(200);

@@ -8,8 +8,8 @@ live SSE tracking with an updating ETA, and a grounded AI support endpoint.
 - OpenAPI / Swagger UI: **`/docs`** (raw spec at `/docs/json`)
 - Live tracking: **`GET /api/orders/:id/track`** (Server-Sent Events, documented [below](#live-tracking-sse))
 - Health: `/health`
-- Verification console: **`/`**: one static page ([public/index.html](public/index.html)) that drives the
-  whole flow by hand (needs `EVAL_ENABLED=true` to create test actors; see [below](#verification-console))
+- Operations console: **`/`**: an admin-authenticated page ([public/index.html](public/index.html)) for
+  database-backed order operations (see [below](#operations-console))
 
 ## Quick start
 
@@ -30,27 +30,39 @@ npm run typecheck
 
 Create the test database once: `docker compose exec postgres psql -U postgres -c "CREATE DATABASE tomato_test"`.
 
-### Verification console
+### Operations console
 
-Open `http://localhost:3000/` with `EVAL_ENABLED=true`. It is a dev tool for checking the API by hand,
-not a product UI.
+Open `http://localhost:3000/` and sign in with the configured admin email and password. The console
+loads saved orders and customers, kitchens, and riders from the database; it is a dev tool, not a
+product UI. Set `ADMIN_PASSWORD` before starting the server so the admin account is seeded.
 
-Sign in with the configured admin email and password to load saved orders. The order list is restored
-automatically on page reload while the browser tab session is active; this does not create new data.
-Saved orders can be tracked and managed with admin permissions. Select **Create test actors** to enable
-the full customer, kitchen, and rider simulation; this creates test users in the database.
+The order list is restored automatically on page reload while the browser tab session is active.
+Admins can create orders for a selected database customer, manage order status, review rider offers,
+and use support. Rider locations are read from actual rider pings; the page does not simulate payments
+or rider movement. Payment status is updated by the configured signed payment webhook. No payment
+processor SDK is integrated; configure a provider to send the webhook format documented in this project.
 
-1. **Create test actors** (riders, kitchens, customers near a point). Riders keep pinging every 5 s.
-2. **Customer:** place an order, resend the same request (same Idempotency-Key, same order back), pay
-   with a signed webhook (HMAC signed in the browser), replay it (409) or send a forged one (401).
-3. **Kitchen:** accept (409 `PAYMENT_REQUIRED` before payment), then mark ready to start dispatch.
-4. **Rider:** see offers with a 30 s countdown, accept, accept late (409 `OFFER_EXPIRED`), or decline;
-   "Drive to next stop" moves the rider and sends pings, so the map, ETA and SSE log update live.
-5. **Support:** ask "where is my order?" against the selected order.
+Render deployments disable eval endpoints. To remove existing eval-generated data, run this in the
+Render service shell after deploying:
 
-The top bar shows `/api/eval/integrity` (double assignment and over-capacity checks) every 5 s. The page
-keeps test tokens, the admin token for the current tab session, and the webhook secret in the browser,
-so serve it only on eval deployments. The map loads Leaflet and OpenStreetMap tiles from the internet.
+```bash
+node scripts/cleanup-eval-data.ts --target=render --confirm-eval-cleanup
+```
+
+The cleanup matches only generated `eval-customer-*`, `eval-restaurant-*`, and `eval-rider-*` users
+and deletes their related orders, offers, events, and payment-event rows. Other database records are
+preserved. It also clears the Redis location and route-tracking keys belonging to those generated
+riders and their orders.
+
+1. **Customer:** select a database customer and kitchen, place an order, and resend the same request
+   (same Idempotency-Key, same order back).
+2. **Kitchen:** accept (409 `PAYMENT_REQUIRED` before payment), then mark ready to start dispatch.
+3. **Rider:** select a database rider, see offers with a 30 s countdown, and accept or decline. Rider
+   apps send location pings to update the map, ETA and SSE log.
+4. **Support:** ask "where is my order?" against the selected order.
+
+The top bar shows `/api/ops/health` (dispatch invariants and supply/demand) every 5 s. The page keeps
+the admin token in the current tab session. The map loads Leaflet and OpenStreetMap tiles from the internet.
 
 ### Environment
 
@@ -59,7 +71,7 @@ so serve it only on eval deployments. The map loads Leaflet and OpenStreetMap ti
 | `DATABASE_URL` | `postgres://postgres:postgres@localhost:5432/tomato` | Postgres (schema auto-applied on boot) |
 | `REDIS_URL` | `redis://localhost:6379` | locations, queue, pub/sub, rate limits |
 | `JWT_SECRET` | dev value | **set in production** |
-| `PAYMENT_WEBHOOK_SECRET` | `whsec_aiopen_r2_test` | HMAC secret for the payment webhook |
+| `PAYMENT_WEBHOOK_SECRET` | development fallback only | HMAC secret for the payment webhook; Render generates a secret |
 | `EVAL_ENABLED` | `false` | exposes `POST /api/eval/actors` and `GET /api/eval/integrity` |
 | `ADMIN_PASSWORD` / `ADMIN_EMAIL` | unset / `admin@tomato.local` | seeds an admin user |
 | `ANTHROPIC_API_KEY` | unset | turns on Claude for `/api/support/ask` (rules-based otherwise) |
@@ -115,7 +127,7 @@ Codes include `VALIDATION_ERROR` (400, with per-field details), `UNAUTHORIZED` (
 | Method & path | Who | Notes |
 |---|---|---|
 | `POST /api/auth/register`, `POST /api/auth/login` | anyone | JWT (24h). Admins are seeded from env |
-| `POST /api/orders` | customer | `Idempotency-Key` header required. Body `{restaurant_id, items:[{name, price, qty}], dropoff?:{lat,lng}}` (or `total` instead of priced items). 201 new, 200 + `Idempotent-Replayed: true` on replay, 422 if the key is reused with a different body |
+| `POST /api/orders` | customer / admin | `Idempotency-Key` required; admins provide `customer_id`. Body `{restaurant_id, customer_id?, items:[{name, price, qty}], dropoff?:{lat,lng}}`. 201 new, 200 replay, 422 if key reused with a different body |
 | `GET /api/orders` | any | own orders (all for admin), `?status=` |
 | `GET /api/orders/:id` | owner / restaurant / rider / admin | includes `id`, `status`, `total`, live `rider.location`, `eta_seconds` |
 | `POST /api/orders/:id/status` | per state machine | `{status, reason?}` |
@@ -332,7 +344,7 @@ Last local run (one process, laptop, Postgres and Redis in Docker):
   Node 24 (no build step) and has a healthcheck.
 - **Render:** [render.yaml](render.yaml) provisions the web service, Postgres and Key Value (Redis,
   `noeviction` for BullMQ). Set `ADMIN_PASSWORD` and, optionally, `ANTHROPIC_API_KEY`.
-  `EVAL_ENABLED=true` and the webhook secret `whsec_aiopen_r2_test` are preset for the automated tests.
+  Eval endpoints are disabled and the payment webhook secret is generated for the deployment.
 - Any host with Postgres 13+ and Redis 6.2+ works (Railway, Fly.io, ECS). The schema is applied on
   boot under an advisory lock, so several replicas can start at once.
 

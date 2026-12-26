@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Tomato Live · verification console</title>
+<title>Tomato Live · operations</title>
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" integrity="sha256-p4NxAoJBhIIN+hmNHrzRCf9tD/miZyoHS5obTRR9BMY=" crossorigin="">
 <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" integrity="sha256-20nQCchB9co0qIjJZRGuk2/Z9VM+kNiyxNV1lvTlZBo=" crossorigin=""></script>
@@ -177,10 +177,10 @@
 </head>
 <body>
 <header class="top">
-  <h1>Tomato Live <span>verification console</span></h1>
+  <h1>Tomato Live <span>operations</span></h1>
   <div class="spacer"></div>
   <button class="pill" id="healthPill" type="button" title="GET /health"><i class="dot"></i><span>Server</span></button>
-  <button class="pill" id="integrityPill" type="button" title="GET /api/eval/integrity"><i class="dot"></i><span>Invariants: not checked</span></button>
+  <button class="pill" id="integrityPill" type="button" title="GET /api/ops/health"><i class="dot"></i><span>Invariants: not checked</span></button>
 </header>
 
 <main class="layout">
@@ -194,51 +194,38 @@
           <button class="primary" id="adminSignIn" type="button">Sign in</button>
         </div>
         <button id="adminSignOut" type="button" hidden>Sign out</button>
-        <p class="hint">Saved orders load after sign-in. Create test actors to enable new orders and the full rider simulator.</p>
+        <p class="hint">Saved orders and database actors load after sign-in.</p>
       </div>
     </section>
     <section class="panel">
-      <header><span class="line"></span><h2>Test actors</h2><span class="meta" id="actorMeta">none yet</span></header>
+      <header><span class="line"></span><h2>Database actors</h2><span class="meta" id="actorMeta">Sign in to load</span></header>
       <div class="body">
-        <div class="grid3">
-          <label class="field">Riders<input type="number" id="nRiders" value="5" min="1" max="200"></label>
-          <label class="field">Kitchens<input type="number" id="nRest" value="2" min="1" max="50"></label>
-          <label class="field">Customers<input type="number" id="nCust" value="2" min="1" max="50"></label>
-        </div>
-        <div class="grid3">
-          <label class="field">Latitude<input type="number" id="nearLat" value="12.9716" step="0.0001"></label>
-          <label class="field">Longitude<input type="number" id="nearLng" value="77.5946" step="0.0001"></label>
-          <label class="field">Capacity<input type="number" id="cap" value="2" min="1" max="10"></label>
-        </div>
-        <button class="primary" id="createActors" type="button">Create test actors</button>
-        <label class="hint"><input type="checkbox" id="keepAlive" checked> Keep riders online (ping every 5 s)</label>
-        <details>
-          <summary>Payment provider secret</summary>
-          <label class="field">Used to sign mock webhooks in this browser<input type="text" id="secret" value="whsec_aiopen_r2_test" autocomplete="off" spellcheck="false"></label>
-        </details>
+        <p class="hint">Customers, kitchens, and riders are read from the database after admin sign-in.</p>
       </div>
     </section>
 
     <section class="panel" data-role="customer">
-      <header><span class="line"></span><h2>Customer</h2><span class="meta">places, pays, tracks</span></header>
+      <header><span class="line"></span><h2>Customer</h2><span class="meta">orders and tracks</span></header>
       <div class="body">
         <div class="row">
-          <label class="field">Customer<select id="custSel"><option value="">Create test actors first</option></select></label>
-          <label class="field">Kitchen<select id="restSel"><option value="">Create test actors first</option></select></label>
+          <label class="field">Customer<select id="custSel"><option value="">Sign in to load customers</option></select></label>
+          <label class="field">Kitchen<select id="restSel"><option value="">Sign in to load kitchens</option></select></label>
         </div>
         <div class="row">
-          <label class="field" style="flex:2">Item<input type="text" id="itemName" value="Masala dosa"></label>
-          <label class="field">Price ₹<input type="number" id="itemPrice" value="120" min="0"></label>
-          <label class="field">Qty<input type="number" id="itemQty" value="2" min="1" max="20"></label>
+          <label class="field" style="flex:2">Item<input type="text" id="itemName" maxlength="200" required></label>
+          <label class="field">Price ₹<input type="number" id="itemPrice" min="0" max="100000" step="0.01" required></label>
+          <label class="field">Qty<input type="number" id="itemQty" min="1" max="100" step="1" required></label>
         </div>
+        <details>
+          <summary>Delivery location (defaults to customer profile)</summary>
+          <div class="row">
+            <label class="field">Latitude<input type="number" id="dropLat" step="any"></label>
+            <label class="field">Longitude<input type="number" id="dropLng" step="any"></label>
+          </div>
+        </details>
         <div class="actions">
           <button class="primary" id="placeOrder" type="button">Place order</button>
           <button id="resend" type="button" title="Same body, same Idempotency-Key">Resend same request</button>
-        </div>
-        <div class="actions">
-          <button id="pay" type="button">Pay (signed webhook)</button>
-          <button id="replay" type="button" title="Same event id again">Replay payment</button>
-          <button id="forge" type="button" title="Signed with the wrong secret">Forged payment</button>
         </div>
         <div class="actions">
           <button class="danger isolated" id="custCancel" type="button">Cancel order</button>
@@ -260,14 +247,13 @@
     <section class="panel" data-role="rider">
       <header><span class="line"></span><h2>Rider</h2><span class="meta" id="riderMeta"></span></header>
       <div class="body">
-        <label class="field">Rider<select id="riderSel"><option value="">Create test actors first</option></select></label>
+        <label class="field">Rider<select id="riderSel"><option value="">Sign in to load riders</option></select></label>
         <div class="offers" id="offers"><div class="empty">No offers for this rider</div></div>
         <div class="actions">
-          <button id="drive" type="button" aria-pressed="false">Drive to next stop</button>
           <button class="primary" id="pickup" type="button">Picked up</button>
           <button class="primary" id="deliver" type="button">Delivered</button>
         </div>
-        <p class="hint">Riders offered an order are marked on the map. An offer can be accepted for 30 s; later accepts get 409 OFFER_EXPIRED.</p>
+        <p class="hint">Live rider locations come from rider pings. Offers expire after 30 s.</p>
       </div>
     </section>
 
@@ -295,7 +281,7 @@
         <svg id="trackSvg" aria-hidden="true"></svg>
         <div class="stations" id="stations"></div>
       </div>
-      <div class="metro-facts" id="facts"><span>Create actors, then place an order to see it travel.</span></div>
+      <div class="metro-facts" id="facts"><span>Sign in to load saved orders and database actors.</span></div>
     </section>
     <div class="map-wrap">
       <div id="map" role="img" aria-label="Map of kitchens, customers and riders"></div>
@@ -319,7 +305,6 @@
 <div class="toast" id="toast" role="status" hidden></div>
 
 <script>
-const API_BASE = 'https://ai-open-challenge.onrender.com';
 const $ = (id) => document.getElementById(id);
 const STATIONS = [
   { s: 'PLACED', label: 'Placed', owner: 'customer' },
@@ -333,13 +318,12 @@ const INK = { customer: '#1f5fd1', kitchen: '#985800', rider: '#0e7c52', muted: 
 const st = {
   actors: null,
   adminToken: sessionStorage.getItem('adminToken'),
-  orders: new Map(),      // id -> { id, status, total, custIdx, restIdx, key, body, lastPayment, rider_id, dispatch }
+  orders: new Map(),      // id -> { id, status, total, key, body, rider_id, dispatch }
   sel: null,
   es: null,
   riderPos: new Map(),    // rider id -> {lat,lng}
   riderLoad: new Map(),
   offersSeen: new Map(),  // offer id -> { offer, riderId, until }
-  drive: false,
 };
 
 // ---------------------------------------------------------------- helpers
@@ -398,14 +382,22 @@ const ring = (c) => L.divIcon({ className: '', html: `<div style="width:16px;hei
 function drawActors() {
   layers.kitchens.clearLayers(); layers.customers.clearLayers(); layers.riders.clearLayers(); riderMarkers.clear();
   const a = st.actors; if (!a) return;
-  a.restaurants.forEach((r, i) => L.marker([r.location.lat, r.location.lng], { icon: square(INK.kitchen), title: `Kitchen ${i + 1}` }).bindTooltip(`Kitchen ${i + 1}`).addTo(layers.kitchens));
-  a.customers.forEach((c, i) => L.marker([c.location.lat, c.location.lng], { icon: ring(INK.customer), title: `Customer ${i + 1}` }).bindTooltip(`Customer ${i + 1}`).addTo(layers.customers));
-  a.riders.forEach((r, i) => {
+  a.restaurants.forEach((r) => {
+    if (!r.location) return;
+    L.marker([r.location.lat, r.location.lng], { icon: square(INK.kitchen), title: r.name }).bindTooltip(r.name).addTo(layers.kitchens);
+  });
+  a.customers.forEach((c) => {
+    if (!c.location) return;
+    L.marker([c.location.lat, c.location.lng], { icon: ring(INK.customer), title: c.name }).bindTooltip(c.name).addTo(layers.customers);
+  });
+  a.riders.forEach((r) => {
     const p = st.riderPos.get(r.id);
-    const m = L.circleMarker([p.lat, p.lng], { radius: 6, color: '#fff', weight: 2, fillColor: INK.rider, fillOpacity: 1 }).bindTooltip(`Rider ${i + 1}`).addTo(layers.riders);
+    if (!p) return;
+    const m = L.circleMarker([p.lat, p.lng], { radius: 6, color: '#fff', weight: 2, fillColor: INK.rider, fillOpacity: 1 }).bindTooltip(r.name).addTo(layers.riders);
     riderMarkers.set(r.id, m);
   });
-  map.fitBounds(L.featureGroup([layers.kitchens, layers.customers, layers.riders].flatMap((g) => g.getLayers())).getBounds().pad(0.15));
+  const visible = [layers.kitchens, layers.customers, layers.riders].flatMap((g) => g.getLayers());
+  if (visible.length) map.fitBounds(L.featureGroup(visible).getBounds().pad(0.15));
 }
 function refreshRiderMarkers() {
   for (const [id, m] of riderMarkers) {
@@ -474,12 +466,12 @@ function renderMetro() {
   const fact = (k, v) => f.append(el('span', {}, k + ' ', el('b', {}, v)));
   fact('Total', `₹${o.total}`);
   fact('Payment', o.paid ? 'paid' : 'pending');
-  fact('Customer', o.custIdx == null ? short(o.customer_id) : `${o.custIdx + 1}`);
-  fact('Kitchen', o.restIdx == null ? short(o.restaurant_id) : `${o.restIdx + 1}`);
+  fact('Customer', st.actors?.customers.find((c) => c.id === o.customer_id)?.name ?? short(o.customer_id));
+  fact('Kitchen', st.actors?.restaurants.find((r) => r.id === o.restaurant_id)?.name ?? short(o.restaurant_id));
   fact('Rider', o.rider_id ? `${riderNo(o.rider_id)}${o.batched ? ' (batched)' : ''}` : 'none yet');
   if (cancelled) f.append(el('span', { class: 'cancelled-note' }, o.cancel_reason || 'Cancelled'));
 }
-const riderNo = (id) => (st.actors?.riders.findIndex((r) => r.id === id) ?? -1) + 1 || short(id);
+const riderNo = (id) => st.actors?.riders.find((r) => r.id === id)?.name ?? short(id);
 
 function renderChips() {
   const box = $('orderChips'); box.innerHTML = '';
@@ -517,8 +509,8 @@ function select(id) {
   st.sel = id;
   st.es?.close();
   const o = cur();
-  const token = actor('customers', o.custIdx)?.token ?? st.adminToken;
-  if (!token) { toast('Sign in as admin or create test actors to view this order', true); return; }
+  const token = st.adminToken;
+  if (!token) { toast('Sign in as admin to view orders', true); return; }
   const es = new EventSource(`/api/orders/${id}/track?token=${encodeURIComponent(token)}`);
   st.es = es;
   const on = (name, fn) => es.addEventListener(name, (e) => { const d = JSON.parse(e.data); log('sse', `${name} · order ${short(id)}`, 0, d); fn(d); rerender(); });
@@ -535,9 +527,10 @@ function select(id) {
 }
 
 // ---------------------------------------------------------------- setup
-function fillSelect(sel, items, label) {
+function fillSelect(sel, items, placeholder) {
   sel.innerHTML = '';
-  items.forEach((_, i) => sel.append(el('option', { value: i }, `${label} ${i + 1}`)));
+  if (!items.length) sel.append(el('option', { value: '' }, placeholder));
+  items.forEach((item, i) => sel.append(el('option', { value: i }, `${item.name} · ${short(item.id)}`)));
 }
 async function loadSavedOrders(token) {
   const loaded = [];
@@ -559,14 +552,41 @@ async function loadSavedOrders(token) {
     if (r.data.orders.length < pageSize) break;
   }
 
+  const actorResult = await api('GET', '/api/admin/actors', undefined, token, {}, true);
+  if (actorResult.status !== 200) {
+    if (actorResult.status === 401 || actorResult.status === 403) {
+      sessionStorage.removeItem('adminToken');
+      st.adminToken = null;
+      $('adminCredentials').hidden = false;
+      $('adminSignOut').hidden = true;
+      $('adminMeta').textContent = 'Admin sign-in required';
+    }
+    toast(actorResult.data?.error?.message ?? 'Could not load database actors', true);
+    return false;
+  }
+
   for (const [id, o] of st.orders) if (o.persisted) st.orders.delete(id);
-  for (const data of loaded) Object.assign(applyOrder(data), { persisted: true, custIdx: null, restIdx: null });
+  for (const data of loaded) Object.assign(applyOrder(data), { persisted: true });
+  st.offersSeen.clear();
+  st.actors = actorResult.data;
+  st.riderPos = new Map(st.actors.riders.filter((r) => r.location).map((r) => [r.id, r.location]));
+  st.riderLoad = new Map(st.actors.riders.map((r) => [r.id, r.load]));
+  fillSelect($('custSel'), st.actors.customers, 'No customers in database');
+  fillSelect($('restSel'), st.actors.restaurants, 'No kitchens in database');
+  fillSelect($('riderSel'), st.actors.riders, 'No riders in database');
+  $('custSel').dispatchEvent(new Event('change'));
   $('adminMeta').textContent = `${loaded.length} saved orders`;
+  $('actorMeta').textContent = `${st.actors.customers.length} customers · ${st.actors.restaurants.length} kitchens · ${st.actors.riders.length} riders`;
   $('adminCredentials').hidden = true;
   $('adminSignOut').hidden = false;
+  drawActors();
   rerender();
   if (loaded.length) select(loaded[0].id);
   else toast('No saved orders found');
+  renderOffers();
+  pollOffers();
+  refreshRiderState();
+  checkIntegrity();
   return true;
 }
 
@@ -590,122 +610,93 @@ $('adminSignOut').onclick = () => {
   st.es = null;
   for (const [id, o] of st.orders) if (o.persisted) st.orders.delete(id);
   if (st.sel && !st.orders.has(st.sel)) st.sel = null;
+  st.actors = null;
+  st.riderPos.clear();
+  st.riderLoad.clear();
+  st.offersSeen.clear();
+  $('custSel').innerHTML = '<option value="">Sign in to load customers</option>';
+  $('restSel').innerHTML = '<option value="">Sign in to load kitchens</option>';
+  $('riderSel').innerHTML = '<option value="">Sign in to load riders</option>';
+  $('dropLat').value = '';
+  $('dropLng').value = '';
+  $('actorMeta').textContent = 'Sign in to load';
   $('adminCredentials').hidden = false;
   $('adminSignOut').hidden = true;
   $('adminMeta').textContent = 'Admin sign-in required';
+  drawActors();
+  renderOffers();
   rerender();
 };
 
-const near = () => ({ lat: +$('nearLat').value, lng: +$('nearLng').value });
-$('createActors').onclick = async () => {
-  if (await createActors({ riders: +$('nRiders').value, restaurants: +$('nRest').value, customers: +$('nCust').value, near: near(), rider_capacity: +$('cap').value }))
-    toast('Actors created. Place an order next.');
-};
-async function createActors(body) {
-  const r = await api('POST', '/api/eval/actors', body);
-  if (r.status !== 201) { toast(r.status === 404 ? 'Eval hooks are off: start the server with EVAL_ENABLED=true' : 'Could not create actors', true); return false; }
-  for (const [id, o] of st.orders) if (!o.persisted) st.orders.delete(id);
-  st.offersSeen.clear();
-  st.es?.close(); st.es = null;
-  if (st.sel && !st.orders.has(st.sel)) st.sel = null;
-  st.actors = r.data;
-  st.riderPos = new Map(r.data.riders.map((x) => [x.id, { ...x.location }]));
-  st.riderLoad = new Map(r.data.riders.map((x) => [x.id, 0]));
-  fillSelect($('custSel'), r.data.customers, 'Customer');
-  fillSelect($('restSel'), r.data.restaurants, 'Kitchen');
-  fillSelect($('riderSel'), r.data.riders, 'Rider');
-  $('actorMeta').textContent = `${r.data.riders.length} riders · ${r.data.restaurants.length} kitchens · ${r.data.customers.length} customers`;
-  drawActors(); rerender();
-  if (st.sel && st.orders.get(st.sel)?.persisted) select(st.sel);
-  return true;
-}
-
 // ---------------------------------------------------------------- customer
+$('custSel').onchange = () => {
+  const customer = actor('customers', +$('custSel').value);
+  $('dropLat').value = customer?.location?.lat ?? '';
+  $('dropLng').value = customer?.location?.lng ?? '';
+};
 $('placeOrder').onclick = async () => {
-  if (!need(st.actors, 'Create test actors first')) return;
-  const custIdx = +$('custSel').value, restIdx = +$('restSel').value;
-  const body = { restaurant_id: actor('restaurants', restIdx).id, items: [{ name: $('itemName').value || 'Item', price: +$('itemPrice').value, qty: +$('itemQty').value }] };
+  if (!need(st.adminToken && st.actors, 'Sign in to load database actors first')) return;
+  const customer = actor('customers', +$('custSel').value), restaurant = actor('restaurants', +$('restSel').value);
+  if (!need(customer && restaurant, 'Select a customer and kitchen')) return;
+  const name = $('itemName').value.trim();
+  const price = Number($('itemPrice').value);
+  const qty = Number($('itemQty').value);
+  if (!need(name && Number.isFinite(price) && price >= 0 && price <= 100000 && Number.isInteger(qty) && qty >= 1 && qty <= 100,
+    'Enter an item name, a valid price, and a whole quantity from 1 to 100')) return;
+  const body = { customer_id: customer.id, restaurant_id: restaurant.id, items: [{ name, price, qty }] };
+  if ($('dropLat').value !== '' || $('dropLng').value !== '') {
+    const lat = +$('dropLat').value, lng = +$('dropLng').value;
+    if (!Number.isFinite(lat) || !Number.isFinite(lng)) return toast('Enter both delivery coordinates', true);
+    body.dropoff = { lat, lng };
+  }
   const key = crypto.randomUUID();
-  const r = await api('POST', '/api/orders', body, actor('customers', custIdx).token, { 'idempotency-key': key });
+  const r = await api('POST', '/api/orders', body, st.adminToken, { 'idempotency-key': key });
   if (r.status !== 201) return toast(r.data?.error?.message ?? 'Order failed', true);
   const o = applyOrder(r.data);
-  Object.assign(o, { custIdx, restIdx, key, body });
+  Object.assign(o, { persisted: true, key, body });
   select(o.id);
-  toast(`Order placed: ₹${o.total}. Pay it next.`);
+  toast(`Order saved in the database: ${short(o.id)} · ₹${o.total}`);
 };
 $('resend').onclick = async () => {
   const o = cur(); if (!need(o?.body && o.key, 'Resend is available for orders created in this session')) return;
-  const token = actor('customers', o.custIdx)?.token;
-  if (!need(token, 'Create test actors first')) return;
-  const r = await api('POST', '/api/orders', o.body, token, { 'idempotency-key': o.key });
+  const r = await api('POST', '/api/orders', o.body, st.adminToken, { 'idempotency-key': o.key });
   toast(r.status === 200 && r.data.id === o.id ? `Replayed: same order ${short(o.id)}, no duplicate created` : `Unexpected ${r.status}`, r.status !== 200);
-};
-
-async function sign(raw, secret) {
-  const enc = new TextEncoder(), t = Math.floor(Date.now() / 1000);
-  const key = await crypto.subtle.importKey('raw', enc.encode(secret), { name: 'HMAC', hash: 'SHA-256' }, false, ['sign']);
-  const mac = new Uint8Array(await crypto.subtle.sign('HMAC', key, enc.encode(`${t}.${raw}`)));
-  return `t=${t},v1=${[...mac].map((b) => b.toString(16).padStart(2, '0')).join('')}`;
-}
-async function webhook(raw, secret) {
-  if (!crypto.subtle) { toast('Signing needs a secure context (https or localhost)', true); return null; }
-  return api('POST', '/api/payments/webhook', raw, null, { 'x-signature': await sign(raw, secret) });
-}
-$('pay').onclick = async () => {
-  const o = cur(); if (!need(o, 'Place an order first')) return;
-  o.lastPayment = JSON.stringify({ id: 'evt_' + crypto.randomUUID(), type: 'payment.succeeded', data: { order_id: o.id, amount: o.total } });
-  const r = await webhook(o.lastPayment, $('secret').value);
-  if (r?.status === 200) { applyOrder({ id: o.id, payment_status: r.data.outcome === 'applied' || r.data.outcome === 'already_paid' ? 'PAID' : undefined }); rerender(); toast(`Payment ${r.data.outcome}`); }
-  else if (r) toast(r.data?.error?.message ?? 'Payment rejected', true);
-};
-$('replay').onclick = async () => {
-  const o = cur(); if (!need(o?.lastPayment, 'Pay the order first')) return;
-  const r = await webhook(o.lastPayment, $('secret').value);
-  if (r) toast(r.status === 409 ? 'Replay rejected: 409 WEBHOOK_REPLAYED' : `Unexpected ${r.status}`, r.status !== 409);
-};
-$('forge').onclick = async () => {
-  const o = cur(); if (!need(o, 'Place an order first')) return;
-  const raw = JSON.stringify({ id: 'evt_' + crypto.randomUUID(), type: 'payment.succeeded', data: { order_id: o.id, amount: o.total } });
-  const r = await webhook(raw, 'whsec_attacker_guess');
-  if (r) toast(r.status === 401 ? 'Forged webhook rejected: 401 INVALID_SIGNATURE' : `Unexpected ${r.status}`, r.status !== 401);
 };
 
 async function move(status, token) {
   const o = cur(); if (!need(o, 'Place an order first')) return;
-  if (!need(token, 'Sign in as admin or create test actors first')) return;
+  if (!need(token, 'Sign in as admin first')) return;
   const r = await api('POST', `/api/orders/${o.id}/status`, { status }, token);
   if (r.status === 200) { applyOrder(r.data); rerender(); }
   else toast(r.data?.error ? `${r.data.error.code}: ${r.data.error.message}` : `Failed (${r.status})`, true);
   return r;
 }
-const orderToken = (o, kind, index) => o?.persisted ? st.adminToken : actor(kind, index)?.token;
-$('custCancel').onclick = () => { const o = cur(); if (o) move('CANCELLED', orderToken(o, 'customers', o.custIdx)); };
+const orderToken = () => st.adminToken;
+$('custCancel').onclick = () => { const o = cur(); if (o) move('CANCELLED', orderToken()); };
 
 // ---------------------------------------------------------------- kitchen
-$('accept').onclick = () => { const o = cur(); if (o) move('ACCEPTED', orderToken(o, 'restaurants', o.restIdx)); };
-$('ready').onclick = () => { const o = cur(); if (o) move('READY', orderToken(o, 'restaurants', o.restIdx)); };
+$('accept').onclick = () => { const o = cur(); if (o) move('ACCEPTED', orderToken()); };
+$('ready').onclick = () => { const o = cur(); if (o) move('READY', orderToken()); };
 
 // ---------------------------------------------------------------- riders
 const selRider = () => st.actors?.riders[+$('riderSel').value];
-$('riderSel').onchange = () => { renderOffers(); refreshRiderState(); };
+$('riderSel').onchange = () => { renderOffers(); pollOffers(); refreshRiderState(); };
 
 async function pollOffers() {
-  if (!st.actors) return;
-  await Promise.all(st.actors.riders.slice(0, 40).map(async (r) => {
-    const res = await api('GET', `/api/riders/${r.id}/offers`, undefined, r.token, {}, true);
-    for (const f of res.data?.offers ?? []) {
-      if (!st.offersSeen.has(f.offer_id)) {
-        st.offersSeen.set(f.offer_id, { offer: f, riderId: r.id, until: Date.parse(f.expires_at) });
-        log('api', `offer to rider ${riderNo(r.id)} · ${f.distance_m} m${f.batched ? ' · batched' : ''}`, 200, f);
-        if (st.orders.has(f.order_id)) { $('riderSel').value = String(st.actors.riders.indexOf(r)); refreshRiderState(); }
-      }
+  const r = selRider();
+  if (!r || !st.adminToken) return;
+  const res = await api('GET', `/api/riders/${r.id}/offers`, undefined, st.adminToken, {}, true);
+  for (const f of res.data?.offers ?? []) {
+    if (!st.offersSeen.has(f.offer_id)) {
+      st.offersSeen.set(f.offer_id, { offer: f, riderId: r.id, until: Date.parse(f.expires_at) });
+      log('api', `offer to ${r.name} · ${f.distance_m} m${f.batched ? ' · batched' : ''}`, 200, f);
     }
-  }));
+  }
   renderOffers(); refreshRiderMarkers();
 }
 function renderOffers() {
   const r = selRider(), box = $('offers'); box.innerHTML = '';
-  if (!r) return box.append(el('div', { class: 'empty' }, 'Create test actors first'));
+  if (!r) return box.append(el('div', { class: 'empty' }, 'Sign in to load riders'));
   const mine = [...st.offersSeen.values()].filter((o) => o.riderId === r.id && !o.done && Date.now() - o.until < 60000);
   if (!mine.length) return box.append(el('div', { class: 'empty' }, 'No offers for this rider'));
   for (const o of mine) {
@@ -719,82 +710,49 @@ function renderOffers() {
   }
 }
 async function acceptOffer(r, o) {
-  const res = await api('POST', `/api/riders/${r.id}/offers/${o.offer.offer_id}/accept`, undefined, r.token);
+  const res = await api('POST', `/api/riders/${r.id}/offers/${o.offer.offer_id}/accept`, undefined, st.adminToken);
   o.done = res.status === 200 || res.status === 409;
   if (res.status === 200) { applyOrder(res.data.order); toast(`Rider ${riderNo(r.id)} has order ${short(o.offer.order_id)}`); }
   else toast(res.data?.error ? `${res.data.error.code}: ${res.data.error.message}` : 'Accept failed', true);
   refreshRiderState(); renderOffers(); rerender();
 }
 async function rejectOffer(r, o) {
-  const res = await api('POST', `/api/riders/${r.id}/offers/${o.offer.offer_id}/reject`, undefined, r.token);
+  const res = await api('POST', `/api/riders/${r.id}/offers/${o.offer.offer_id}/reject`, undefined, st.adminToken);
   o.done = true;
   if (res.status === 200) toast('Declined: the order moves to the next rider');
   renderOffers();
 }
 async function refreshRiderState() {
   const r = selRider(); if (!r) return;
-  const res = await api('GET', `/api/riders/${r.id}`, undefined, r.token, {}, true);
+  const res = await api('GET', `/api/riders/${r.id}`, undefined, st.adminToken, {}, true);
   if (res.status === 200) {
     st.riderLoad.set(r.id, res.data.load);
     $('riderMeta').textContent = `load ${res.data.load}/${res.data.capacity} · ${res.data.online ? 'online' : 'offline'}`;
+    if (res.data.location) {
+      st.riderPos.set(r.id, res.data.location);
+      riderMarkers.get(r.id)?.setLatLng([res.data.location.lat, res.data.location.lng]);
+    }
     refreshRiderMarkers();
   }
 }
 $('pickup').onclick = async () => {
   const o = cur();
   if (!need(o?.rider_id, 'No rider has this order yet')) return;
-  const r = st.actors?.riders.find((x) => x.id === o.rider_id);
-  await move('PICKED_UP', o.persisted ? st.adminToken : r?.token);
+  await move('PICKED_UP', st.adminToken);
   refreshRiderState();
 };
 $('deliver').onclick = async () => {
   const o = cur();
   if (!need(o?.rider_id, 'No rider has this order yet')) return;
-  const r = st.actors?.riders.find((x) => x.id === o.rider_id);
-  await move('DELIVERED', o.persisted ? st.adminToken : r?.token);
+  await move('DELIVERED', st.adminToken);
   refreshRiderState();
 };
-
-// Drive: move the order's rider toward its next stop, pinging as it goes
-$('drive').onclick = () => {
-  st.drive = !st.drive;
-  $('drive').setAttribute('aria-pressed', String(st.drive));
-  $('drive').textContent = st.drive ? 'Stop driving' : 'Drive to next stop';
-};
-async function driveTick() {
-  const o = cur();
-  if (!st.drive || !o?.rider_id || !['READY', 'PICKED_UP'].includes(o.status)) return;
-  const r = st.actors?.riders.find((x) => x.id === o.rider_id);
-  const p = st.riderPos.get(o.rider_id);
-  const token = o.persisted ? st.adminToken : r?.token;
-  if (!p || !token) {
-    st.drive = false;
-    $('drive').setAttribute('aria-pressed', 'false');
-    $('drive').textContent = 'Drive to next stop';
-    toast('No live rider location is available for this order', true);
-    return;
-  }
-  const target = o.status === 'READY' ? o.pickup : o.dropoff;
-  const dLat = (target.lat - p.lat) * 111320, dLng = (target.lng - p.lng) * 111320 * Math.cos((p.lat * Math.PI) / 180);
-  const dist = Math.hypot(dLat, dLng), step = Math.min(1, 120 / Math.max(dist, 1));
-  const next = { lat: p.lat + (target.lat - p.lat) * step, lng: p.lng + (target.lng - p.lng) * step };
-  st.riderPos.set(o.rider_id, next);
-  await api('POST', `/api/riders/${o.rider_id}/location`, next, token, {}, true);
-  if (dist < 40) { st.drive = false; $('drive').click(); $('drive').click(); toast(o.status === 'READY' ? 'At the kitchen: mark picked up' : 'At the door: mark delivered'); }
-  rerender();
-}
-async function keepAlive() {
-  if (!st.actors || !$('keepAlive').checked) return;
-  const driving = st.drive ? cur()?.rider_id : null;
-  await Promise.all(st.actors.riders.filter((r) => r.id !== driving).map((r) => api('POST', `/api/riders/${r.id}/location`, st.riderPos.get(r.id), r.token, {}, true)));
-}
 
 // ---------------------------------------------------------------- support
 $('ask').onclick = async () => {
   const o = cur(); if (!need(o, 'Place an order first')) return;
-  const token = o.persisted ? st.adminToken : actor('customers', o.custIdx)?.token;
-  if (!need(token, 'Sign in as admin or create test actors first')) return;
-  const r = await api('POST', '/api/support/ask', { question: $('question').value, order_id: o.id }, token);
+  if (!need(st.adminToken, 'Sign in as admin first')) return;
+  const r = await api('POST', '/api/support/ask', { question: $('question').value, order_id: o.id }, st.adminToken);
   const box = $('answer'); box.hidden = false; box.innerHTML = '';
   if (r.status !== 200) return box.append(r.data?.error?.message ?? 'Support failed');
   box.append(el('p', {}, r.data.answer), el('small', {}, `Answered by ${r.data.source === 'llm' ? 'Claude' : 'rules'} from ${r.data.tools_used.join(', ')} · delay: ${r.data.facts.delay.reason.toLowerCase().replaceAll('_', ' ')}`));
@@ -807,12 +765,14 @@ async function checkHealth() {
   p.lastChild.textContent = r.status === 200 ? 'Server up' : 'Server down';
 }
 async function checkIntegrity(loud) {
-  const r = await api('GET', '/api/eval/integrity', undefined, null, {}, !loud);
   const p = $('integrityPill');
-  if (r.status !== 200) { p.className = 'pill'; p.lastChild.textContent = 'Invariants: eval hooks off'; return; }
-  const bad = Object.entries(r.data).filter(([k, v]) => typeof v === 'number' && v > 0);
-  p.className = 'pill ' + (r.data.ok ? 'good' : 'bad');
-  p.lastChild.textContent = r.data.ok ? 'Invariants: 0 violations' : `Invariants: ${bad.map(([k, v]) => `${v} ${k.replaceAll('_', ' ')}`).join(', ')}`;
+  if (!st.adminToken) { p.className = 'pill'; p.lastChild.textContent = 'Invariants: sign in'; return; }
+  const r = await api('GET', '/api/ops/health', undefined, st.adminToken, {}, !loud);
+  if (r.status !== 200) { p.className = 'pill bad'; p.lastChild.textContent = 'Invariants: unavailable'; return; }
+  const integrity = r.data.integrity;
+  const bad = Object.entries(integrity).filter(([k, v]) => typeof v === 'number' && v > 0);
+  p.className = 'pill ' + (integrity.ok ? 'good' : 'bad');
+  p.lastChild.textContent = integrity.ok ? 'Invariants: 0 violations' : `Invariants: ${bad.map(([k, v]) => `${v} ${k.replaceAll('_', ' ')}`).join(', ')}`;
 }
 $('healthPill').onclick = checkHealth;
 $('integrityPill').onclick = () => checkIntegrity(true);
@@ -825,8 +785,6 @@ if (st.adminToken) {
   loadSavedOrders(st.adminToken);
 }
 setInterval(pollOffers, 1000);
-setInterval(driveTick, 1000);
-setInterval(keepAlive, 5000);
 setInterval(checkIntegrity, 5000);
 setInterval(renderOffers, 500);
 </script>

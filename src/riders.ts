@@ -133,7 +133,7 @@ export async function riderRoutes(app: FastifyInstance) {
   });
 
   app.post('/api/riders/:id/offers/:offerId/accept', {
-    onRequest: auth('rider'),
+    onRequest: auth('rider', 'admin'),
     schema: {
       tags: ['riders'], summary: 'Accept an offer within 30s. Late accepts get 409 OFFER_EXPIRED', security: [{ bearer: [] }], params: offerParams,
       response: { 404: errorSchema, 409: errorSchema },
@@ -141,7 +141,7 @@ export async function riderRoutes(app: FastifyInstance) {
   }, async (req) => acceptOffer(selfOrAdmin(req), (req.params as any).offerId));
 
   app.post('/api/riders/:id/offers/:offerId/reject', {
-    onRequest: auth('rider'),
+    onRequest: auth('rider', 'admin'),
     schema: { tags: ['riders'], summary: 'Decline an offer; the order moves to the next rider immediately', security: [{ bearer: [] }], params: offerParams },
   }, async (req) => {
     const riderId = selfOrAdmin(req);
