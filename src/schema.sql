@@ -32,6 +32,7 @@ CREATE TABLE IF NOT EXISTS orders (
   delivery_fee      numeric(12,2) NOT NULL,
   surge_multiplier  numeric(4,2) NOT NULL DEFAULT 1,
   total             numeric(12,2) NOT NULL,
+  payment_method    text NOT NULL DEFAULT 'ONLINE',
   pickup_lat        double precision NOT NULL,
   pickup_lng        double precision NOT NULL,
   dropoff_lat       double precision NOT NULL,
@@ -51,9 +52,18 @@ CREATE TABLE IF NOT EXISTS orders (
   batched           boolean NOT NULL DEFAULT false,
   created_at        timestamptz NOT NULL DEFAULT now(),
   updated_at        timestamptz NOT NULL DEFAULT now(),
+  CONSTRAINT orders_payment_method_check CHECK (payment_method IN ('ONLINE','COD','MANUAL')),
   CONSTRAINT one_order_per_idempotency_key UNIQUE (customer_id, idempotency_key),
   CONSTRAINT rider_only_after_ready CHECK (rider_id IS NULL OR status IN ('READY','PICKED_UP','DELIVERED','CANCELLED'))
 );
+ALTER TABLE orders ADD COLUMN IF NOT EXISTS payment_method text NOT NULL DEFAULT 'ONLINE';
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_constraint WHERE conname = 'orders_payment_method_check') THEN
+    ALTER TABLE orders ADD CONSTRAINT orders_payment_method_check CHECK (payment_method IN ('ONLINE','COD','MANUAL'));
+  END IF;
+END
+$$;
 CREATE INDEX IF NOT EXISTS orders_awaiting_rider ON orders (next_dispatch_at) WHERE status = 'READY' AND rider_id IS NULL;
 CREATE INDEX IF NOT EXISTS orders_by_rider ON orders (rider_id) WHERE status IN ('READY','PICKED_UP');
 CREATE INDEX IF NOT EXISTS orders_by_customer ON orders (customer_id, created_at DESC);

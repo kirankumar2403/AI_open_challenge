@@ -230,6 +230,15 @@
         <div class="actions">
           <button class="danger isolated" id="custCancel" type="button">Cancel order</button>
         </div>
+        <div class="payment-box">
+          <strong>Payment</strong>
+          <span id="paymentMeta">Place or select an order to choose payment.</span>
+          <div class="actions">
+            <button class="primary" id="markPaid" type="button" disabled>Paid</button>
+            <button id="selectCod" type="button" disabled>Cash on delivery (COD)</button>
+          </div>
+          <p class="hint">Confirm Paid only after receiving payment. COD proceeds through delivery and is marked paid when delivered.</p>
+        </div>
       </div>
     </section>
 
@@ -240,7 +249,7 @@
           <button class="primary" id="accept" type="button">Accept order</button>
           <button class="primary" id="ready" type="button">Mark ready</button>
         </div>
-        <p class="hint">Accepting before payment returns 409 PAYMENT_REQUIRED. Ready starts dispatch.</p>
+        <p class="hint">Accept after payment is confirmed or COD is selected. Ready starts dispatch.</p>
       </div>
     </section>
 
@@ -451,7 +460,7 @@ function renderMetro() {
     if (reached && !current) mk('circle', { cx: xs[i], cy: y, r: 3, fill: '#fff' });
     let sub = '';
     if (s.s === 'READY' && o.status === 'READY') sub = o.rider_id ? `rider ${riderNo(o.rider_id)} on the way` : o.dispatch || 'finding a rider';
-    if (s.s === 'PLACED') sub = o.paid ? 'paid' : 'awaiting payment';
+    if (s.s === 'PLACED') sub = o.payment_status === 'PAID' ? 'paid' : o.payment_status === 'COD_DUE' ? 'cash due on delivery' : 'awaiting payment';
     stations.append(el('div', { class: 'station' + (reached ? ' reached' : '') + (current ? ' current' : '') },
       el('span', { class: 'name' }, s.label + (current ? ' (now)' : '')), sub ? el('span', { class: 'sub' }, sub) : null));
   });
@@ -465,7 +474,7 @@ function renderMetro() {
   const f = $('facts'); f.innerHTML = '';
   const fact = (k, v) => f.append(el('span', {}, k + ' ', el('b', {}, v)));
   fact('Total', `₹${o.total}`);
-  fact('Payment', o.paid ? 'paid' : 'pending');
+  fact('Payment', o.payment_status === 'PAID' ? 'paid' : o.payment_status === 'COD_DUE' ? 'COD due' : 'pending');
   fact('Customer', st.actors?.customers.find((c) => c.id === o.customer_id)?.name ?? short(o.customer_id));
   fact('Kitchen', st.actors?.restaurants.find((r) => r.id === o.restaurant_id)?.name ?? short(o.restaurant_id));
   fact('Rider', o.rider_id ? `${riderNo(o.rider_id)}${o.batched ? ' (batched)' : ''}` : 'none yet');
@@ -493,6 +502,8 @@ function applyOrder(data) {
     customer_id: data.customer_id ?? o.customer_id, restaurant_id: data.restaurant_id ?? o.restaurant_id,
     pickup: data.pickup ?? o.pickup, dropoff: data.dropoff ?? o.dropoff,
     rider_id: data.rider_id !== undefined ? data.rider_id : o.rider_id,
+    payment_method: data.payment_method ?? o.payment_method ?? 'ONLINE',
+    payment_status: data.payment_status ?? o.payment_status ?? (o.paid ? 'PAID' : 'PENDING'),
     paid: data.payment_status ? data.payment_status === 'PAID' : o.paid,
     eta: data.eta_seconds !== undefined ? data.eta_seconds : o.eta,
     batched: data.batched ?? o.batched, cancel_reason: data.cancel_reason ?? o.cancel_reason,
@@ -502,7 +513,18 @@ function applyOrder(data) {
   st.orders.set(o.id, o);
   return o;
 }
-function rerender() { renderChips(); renderMetro(); drawRoute(cur()); refreshRiderMarkers(); }
+function renderPayment() {
+  const o = cur();
+  const status = o?.payment_status ?? 'PENDING';
+  $('paymentMeta').textContent = !o ? 'Place or select an order to choose payment.'
+    : status === 'PAID' ? `Paid · ${o.payment_method === 'COD' ? 'cash collected on delivery' : o.payment_method === 'MANUAL' ? 'confirmed received' : 'online'}`
+      : status === 'COD_DUE' ? 'COD selected · collect cash on delivery'
+        : 'Payment pending';
+  const canChoose = !!o && o.status === 'PLACED' && status !== 'PAID';
+  $('markPaid').disabled = !canChoose;
+  $('selectCod').disabled = !canChoose || o?.payment_method === 'COD';
+}
+function rerender() { renderChips(); renderMetro(); renderPayment(); drawRoute(cur()); refreshRiderMarkers(); }
 
 // ---------------------------------------------------------------- tracking (SSE)
 function select(id) {
@@ -521,7 +543,7 @@ function select(id) {
   });
   on('location', (d) => { applyOrder({ id, eta_seconds: d.eta_seconds }); st.riderPos.set(d.rider_id, { lat: d.lat, lng: d.lng }); });
   on('dispatch', (d) => { cur().dispatch = d.state === 'OFFERED' ? 'offered to a rider' : `searching ${d.radius_km?.toFixed?.(1) ?? ''} km`; });
-  on('payment', () => applyOrder({ id, payment_status: 'PAID' }));
+  on('payment', (d) => applyOrder({ id, ...d }));
   es.onerror = () => { if (es.readyState === 2) log('sse', `stream closed · order ${short(id)}`, 0, {}); };
   rerender();
 }
@@ -663,6 +685,18 @@ $('resend').onclick = async () => {
   toast(r.status === 200 && r.data.id === o.id ? `Replayed: same order ${short(o.id)}, no duplicate created` : `Unexpected ${r.status}`, r.status !== 200);
 };
 
+async function choosePayment(method) {
+  const o = cur();
+  if (!need(o && st.adminToken, 'Sign in and select an order first')) return;
+  const r = await api('POST', `/api/orders/${o.id}/payment`, { method }, st.adminToken);
+  if (r.status !== 200) return toast(r.data?.error?.message ?? 'Could not update payment', true);
+  applyOrder(r.data);
+  rerender();
+  toast(method === 'COD' ? 'COD selected; the order can proceed and cash is due on delivery' : 'Payment recorded as paid');
+}
+$('markPaid').onclick = () => choosePayment('PAID');
+$('selectCod').onclick = () => choosePayment('COD');
+
 async function move(status, token) {
   const o = cur(); if (!need(o, 'Place an order first')) return;
   if (!need(token, 'Sign in as admin first')) return;
@@ -779,7 +813,7 @@ $('integrityPill').onclick = () => checkIntegrity(true);
 $('clearLog').onclick = () => ($('log').innerHTML = '');
 window.addEventListener('resize', renderMetro);
 
-checkHealth(); checkIntegrity(); renderMetro(); renderOffers();
+checkHealth(); checkIntegrity(); renderMetro(); renderPayment(); renderOffers();
 if (st.adminToken) {
   $('adminCredentials').hidden = true;
   loadSavedOrders(st.adminToken);

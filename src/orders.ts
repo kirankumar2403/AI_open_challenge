@@ -42,7 +42,8 @@ export function orderJson(o: any) {
     items: o.items,
     pickup: { lat: o.pickup_lat, lng: o.pickup_lng },
     dropoff: { lat: o.dropoff_lat, lng: o.dropoff_lng },
-    payment_status: o.paid_at ? 'PAID' : 'PENDING',
+    payment_method: o.payment_method ?? 'ONLINE',
+    payment_status: o.paid_at ? 'PAID' : o.payment_method === 'COD' ? 'COD_DUE' : 'PENDING',
     batched: o.batched,
     created_at: iso(o.created_at),
     updated_at: iso(o.updated_at),
@@ -93,7 +94,7 @@ export async function loadVisibleOrder(id: string, u: Principal) {
 
 /** Applies one status change under a row lock, with every rule and side effect in one transaction. */
 export async function transition(orderId: string, to: Status, actor: Principal, reason?: string) {
-  const result = await tx(async (c) => {
+  const outcome = await tx(async (c) => {
     const { rows: [o] } = await c.query('SELECT * FROM orders WHERE id = $1 FOR UPDATE', [orderId]);
     if (!o || !(await canSee(o, actor))) throw notFound('Order');
     const from = o.status as Status;
@@ -106,11 +107,14 @@ export async function transition(orderId: string, to: Status, actor: Principal, 
     }
     if (!roles.includes(actor.role)) throw forbidden(`A ${actor.role} cannot move an order from ${from} to ${to}`);
     if (actor.role === 'rider' && o.rider_id !== actor.sub) throw forbidden('Only the assigned rider can update this order');
-    if (to === 'ACCEPTED' && !o.paid_at) throw conflict('PAYMENT_REQUIRED', 'Order cannot be accepted before payment succeeds');
+    if (to === 'ACCEPTED' && !o.paid_at && o.payment_method !== 'COD') {
+      throw conflict('PAYMENT_REQUIRED', 'Confirm payment or select COD before accepting this order');
+    }
     if (to === 'PICKED_UP' && !o.rider_id) throw conflict('NO_RIDER_ASSIGNED', 'No rider has accepted this order yet');
 
     const { rows: [u] } = await c.query(
       `UPDATE orders SET status = $2, ${STAMP[to]} = now(), updated_at = now(),
+              paid_at = CASE WHEN $2 = 'DELIVERED' AND payment_method = 'COD' AND paid_at IS NULL THEN now() ELSE paid_at END,
               cancel_reason = CASE WHEN $2 = 'CANCELLED' THEN $3 ELSE cancel_reason END,
               next_dispatch_at = CASE WHEN $2 = 'READY' THEN now() ELSE next_dispatch_at END
         WHERE id = $1 RETURNING *`,
@@ -126,9 +130,12 @@ export async function transition(orderId: string, to: Status, actor: Principal, 
     }
     if (to === 'DELIVERED') await c.query('UPDATE riders SET load = load - 1 WHERE id = $1', [o.rider_id]);
     await recordEvent(c, orderId, to, { by: actor.role, actor_id: actor.sub, from, reason });
-    return u;
+    const codCollected = to === 'DELIVERED' && o.payment_method === 'COD' && !o.paid_at;
+    if (codCollected) await recordEvent(c, orderId, 'PAID', { by: actor.role, actor_id: actor.sub, payment_method: 'COD', collected_on_delivery: true });
+    return { order: u, codCollected };
   });
 
+  const result = outcome.order;
   const meta = metaOf(result);
   if (to === 'READY') await enqueueDispatch(orderId);
   if (result.rider_id) {
@@ -136,6 +143,7 @@ export async function transition(orderId: string, to: Status, actor: Principal, 
     else await updateOrderMeta(meta);
   }
   const view = await orderView(result);
+  if (outcome.codCollected) await publish(orderId, 'payment', { payment_method: 'COD', payment_status: 'PAID' });
   await publish(orderId, 'status', { status: to, eta_seconds: view.eta_seconds, rider: view.rider });
   return view;
 }
@@ -268,6 +276,41 @@ export async function orderRoutes(app: FastifyInstance) {
     onRequest: auth(),
     schema: { tags: ['orders'], summary: 'Order with live rider location and ETA', security: [{ bearer: [] }], params: idParam, response: { 200: orderSchema, 404: errorSchema } },
   }, async (req) => orderView(await loadVisibleOrder((req.params as any).id, req.user)));
+
+  app.post('/api/orders/:id/payment', {
+    onRequest: auth('admin'),
+    schema: {
+      tags: ['payments'], summary: 'Confirm an order as paid or select cash on delivery', security: [{ bearer: [] }],
+      params: idParam,
+      body: { type: 'object', required: ['method'], properties: { method: { type: 'string', enum: ['PAID', 'COD'] } } },
+      response: { 200: orderSchema, 404: errorSchema, 409: errorSchema },
+    },
+  }, async (req) => {
+    const id = (req.params as any).id as string;
+    const { method } = req.body as { method: 'PAID' | 'COD' };
+    await loadOrder(id);
+    const result = await tx(async (c) => {
+      const { rows: [o] } = await c.query('SELECT * FROM orders WHERE id = $1 FOR UPDATE', [id]);
+      if (!o) throw notFound('Order');
+      if (method === 'PAID' && o.paid_at) return o;
+      if (method === 'COD' && o.payment_method === 'COD') return o;
+      if (o.status !== 'PLACED') throw conflict('PAYMENT_LOCKED', 'Payment method cannot be changed after the kitchen accepts the order');
+      if (method === 'COD' && o.paid_at) throw conflict('PAYMENT_ALREADY_CONFIRMED', 'A paid order cannot be changed to COD');
+
+      const paymentMethod = method === 'COD' ? 'COD' : 'MANUAL';
+      const { rows: [updated] } = await c.query(
+        `UPDATE orders SET payment_method = $2, paid_at = CASE WHEN $2 = 'MANUAL' THEN now() ELSE NULL END,
+                updated_at = now() WHERE id = $1 RETURNING *`,
+        [id, paymentMethod],
+      );
+      if (method === 'PAID') await recordEvent(c, id, 'PAID', { by: 'admin', actor_id: req.user.sub, payment_method: 'MANUAL' });
+      else await recordEvent(c, id, 'COD_SELECTED', { by: 'admin', actor_id: req.user.sub, payment_method: 'COD' });
+      return updated;
+    });
+    const view = await orderView(result);
+    await publish(id, 'payment', { payment_method: view.payment_method, payment_status: view.payment_status });
+    return view;
+  });
 
   app.post('/api/orders/:id/status', {
     onRequest: auth(),

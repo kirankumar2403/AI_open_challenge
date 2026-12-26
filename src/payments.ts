@@ -53,9 +53,10 @@ export async function paymentRoutes(app: FastifyInstance) {
       let result: string;
       if (evt.type !== 'payment.succeeded') result = 'ignored';
       else {
-        const { rows: [o] } = orderId ? await c.query('SELECT id, status, total, paid_at FROM orders WHERE id = $1 FOR UPDATE', [orderId]) : { rows: [] };
+        const { rows: [o] } = orderId ? await c.query('SELECT id, status, total, paid_at, payment_method FROM orders WHERE id = $1 FOR UPDATE', [orderId]) : { rows: [] };
         if (!o) result = 'unknown_order';
         else if (o.paid_at) result = 'already_paid';
+        else if (o.payment_method === 'COD') result = 'wrong_payment_method';
         else if (!Number.isFinite(amount) || amount + 0.005 < o.total) result = 'amount_mismatch';
         else if (o.status === 'CANCELLED') result = 'order_cancelled_refund_due';
         else {

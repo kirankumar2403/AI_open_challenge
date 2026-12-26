@@ -38,9 +38,10 @@ product UI. Set `ADMIN_PASSWORD` before starting the server so the admin account
 
 The order list is restored automatically on page reload while the browser tab session is active.
 Admins can create orders for a selected database customer, manage order status, review rider offers,
-and use support. Rider locations are read from actual rider pings; the page does not simulate payments
-or rider movement. Payment status is updated by the configured signed payment webhook. No payment
-processor SDK is integrated; configure a provider to send the webhook format documented in this project.
+and use support. Rider locations are read from actual rider pings; the page does not simulate rider
+movement. The payment box can record an admin-confirmed received payment or select COD; COD is marked
+paid when delivery is confirmed. Online payments can also be recorded by the signed payment webhook.
+No payment processor SDK is integrated; configure a provider to send the webhook format documented here.
 
 Render deployments disable eval endpoints. To remove existing eval-generated data, run this in the
 Render service shell after deploying:
@@ -56,7 +57,8 @@ riders and their orders.
 
 1. **Customer:** select a database customer and kitchen, place an order, and resend the same request
    (same Idempotency-Key, same order back).
-2. **Kitchen:** accept (409 `PAYMENT_REQUIRED` before payment), then mark ready to start dispatch.
+2. **Payment / kitchen:** confirm payment only after receiving it, or select COD. The kitchen can then
+   accept the order and mark it ready to start dispatch.
 3. **Rider:** select a database rider, see offers with a 30 s countdown, and accept or decline. Rider
    apps send location pings to update the map, ETA and SSE log.
 4. **Support:** ask "where is my order?" against the selected order.
@@ -130,6 +132,7 @@ Codes include `VALIDATION_ERROR` (400, with per-field details), `UNAUTHORIZED` (
 | `POST /api/orders` | customer / admin | `Idempotency-Key` required; admins provide `customer_id`. Body `{restaurant_id, customer_id?, items:[{name, price, qty}], dropoff?:{lat,lng}}`. 201 new, 200 replay, 422 if key reused with a different body |
 | `GET /api/orders` | any | own orders (all for admin), `?status=` |
 | `GET /api/orders/:id` | owner / restaurant / rider / admin | includes `id`, `status`, `total`, live `rider.location`, `eta_seconds` |
+| `POST /api/orders/:id/payment` | admin | `{method: "PAID"}` confirms money received; `{method: "COD"}` permits COD workflow |
 | `POST /api/orders/:id/status` | per state machine | `{status, reason?}` |
 | `GET /api/orders/:id/track` | as above | SSE, see below |
 | `GET /api/orders/:id/delay` | as above | delay classification |
@@ -156,7 +159,7 @@ PLACED ──► ACCEPTED ──► READY ──► PICKED_UP ──► DELIVERE
 
 | From → To | Allowed for | Extra rule |
 |---|---|---|
-| PLACED → ACCEPTED | restaurant, admin | payment must have succeeded (`PAYMENT_REQUIRED` otherwise) |
+| PLACED → ACCEPTED | restaurant, admin | payment must be paid or COD selected (`PAYMENT_REQUIRED` otherwise) |
 | ACCEPTED → READY | restaurant, admin | triggers dispatch |
 | READY → PICKED_UP | assigned rider, admin | a rider must have accepted |
 | PICKED_UP → DELIVERED | assigned rider, admin | frees one unit of rider capacity |
@@ -281,8 +284,11 @@ time plus the ride. It is recomputed on every ping, so it falls as the rider app
   → 409 `WEBHOOK_REPLAYED`, and it is never applied twice. The event id is the primary key of
   `payment_events`, inserted in the same transaction that marks the order paid.
 - `payment.succeeded` marks the order paid only if `amount >= total`. Restaurants can't accept an
-  unpaid order. Outcomes are stored per event: `applied`, `already_paid`, `amount_mismatch`,
-  `unknown_order`, `order_cancelled_refund_due`, `ignored`.
+  unpaid online order. A COD order rejects online payment webhooks with `wrong_payment_method`.
+  Outcomes are stored per event: `applied`, `already_paid`, `amount_mismatch`,
+  `unknown_order`, `order_cancelled_refund_due`, `wrong_payment_method`, `ignored`.
+- The admin payment box can confirm money actually received (`MANUAL`) or select `COD`; COD stays
+  due while the order is in progress and is marked paid when delivery is confirmed.
 
 ## AI support
 

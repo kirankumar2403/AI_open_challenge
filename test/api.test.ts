@@ -134,6 +134,34 @@ describe('state machine', () => {
 });
 
 describe('payment webhook', () => {
+  it('supports admin-confirmed payment and COD through delivery', async () => {
+    const a = await actors(1);
+    const { signToken } = await import('../src/auth.ts');
+    const admin = signToken({ sub: randomUUID(), role: 'admin' });
+
+    const paidOrder = (await order(a)).body;
+    expect((await api('POST', `/api/orders/${paidOrder.id}/payment`, { method: 'PAID' }, a.restaurants[0].token)).status).toBe(403);
+    const paid = await api('POST', `/api/orders/${paidOrder.id}/payment`, { method: 'PAID' }, admin);
+    expect(paid.body).toMatchObject({ payment_method: 'MANUAL', payment_status: 'PAID' });
+    expect((await api('POST', `/api/orders/${paidOrder.id}/status`, { status: 'ACCEPTED' }, a.restaurants[0].token)).status).toBe(200);
+
+    const codOrder = (await order(a)).body;
+    const cod = await api('POST', `/api/orders/${codOrder.id}/payment`, { method: 'COD' }, admin);
+    expect(cod.body).toMatchObject({ payment_method: 'COD', payment_status: 'COD_DUE' });
+    expect((await pay(codOrder.id, codOrder.total)).body.outcome).toBe('wrong_payment_method');
+    expect((await api('GET', `/api/orders/${codOrder.id}`, undefined, a.customers[0].token)).body.payment_status).toBe('COD_DUE');
+
+    expect((await api('POST', `/api/orders/${codOrder.id}/status`, { status: 'ACCEPTED' }, a.restaurants[0].token)).status).toBe(200);
+    expect((await api('POST', `/api/orders/${codOrder.id}/status`, { status: 'READY' }, a.restaurants[0].token)).status).toBe(200);
+    const rider = a.riders[0];
+    const offer = await waitFor(async () => (await offersFor(rider)).find((f) => f.order_id === codOrder.id) ?? null);
+    expect((await api('POST', `/api/riders/${rider.id}/offers/${offer.offer_id}/accept`, undefined, rider.token)).status).toBe(200);
+    expect((await api('POST', `/api/orders/${codOrder.id}/status`, { status: 'PICKED_UP' }, rider.token)).status).toBe(200);
+    const delivered = await api('POST', `/api/orders/${codOrder.id}/status`, { status: 'DELIVERED' }, rider.token);
+    expect(delivered.body).toMatchObject({ payment_method: 'COD', payment_status: 'PAID' });
+    expect(delivered.body.timestamps.paid_at).toBeTruthy();
+  });
+
   it('rejects forged, stale and replayed events; applies a valid one once', async () => {
     const a = await actors(0);
     const o = (await order(a)).body;
