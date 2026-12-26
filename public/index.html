@@ -223,21 +223,21 @@
             <label class="field">Longitude<input type="number" id="dropLng" step="any"></label>
           </div>
         </details>
+        <div class="payment-box">
+          <strong>Choose payment before placing the order</strong>
+          <div class="actions">
+            <label><input type="radio" name="paymentChoice" value="MANUAL"> Paid (already received)</label>
+            <label><input type="radio" name="paymentChoice" value="COD"> Cash on delivery (COD)</label>
+          </div>
+          <span id="paymentMeta">Select Paid or COD before placing the order.</span>
+          <p class="hint">Paid confirms money already received. COD is marked paid when delivery is confirmed.</p>
+        </div>
         <div class="actions">
-          <button class="primary" id="placeOrder" type="button">Place order</button>
+          <button class="primary" id="placeOrder" type="button" disabled>Place order</button>
           <button id="resend" type="button" title="Same body, same Idempotency-Key">Resend same request</button>
         </div>
         <div class="actions">
           <button class="danger isolated" id="custCancel" type="button">Cancel order</button>
-        </div>
-        <div class="payment-box">
-          <strong>Payment</strong>
-          <span id="paymentMeta">Place or select an order to choose payment.</span>
-          <div class="actions">
-            <button class="primary" id="markPaid" type="button" disabled>Paid</button>
-            <button id="selectCod" type="button" disabled>Cash on delivery (COD)</button>
-          </div>
-          <p class="hint">Confirm Paid only after receiving payment. COD proceeds through delivery and is marked paid when delivered.</p>
         </div>
       </div>
     </section>
@@ -514,16 +514,18 @@ function applyOrder(data) {
   return o;
 }
 function renderPayment() {
+  const method = document.querySelector('input[name="paymentChoice"]:checked')?.value;
   const o = cur();
-  const status = o?.payment_status ?? 'PENDING';
-  $('paymentMeta').textContent = !o ? 'Place or select an order to choose payment.'
-    : status === 'PAID' ? `Paid · ${o.payment_method === 'COD' ? 'cash collected on delivery' : o.payment_method === 'MANUAL' ? 'confirmed received' : 'online'}`
-      : status === 'COD_DUE' ? 'COD selected · collect cash on delivery'
-        : 'Payment pending';
-  const canChoose = !!o && o.status === 'PLACED' && status !== 'PAID';
-  $('markPaid').disabled = !canChoose;
-  $('selectCod').disabled = !canChoose || o?.payment_method === 'COD';
+  const currentStatus = o?.payment_status === 'PAID' ? 'paid'
+    : o?.payment_status === 'COD_DUE' ? 'COD due on delivery'
+      : o ? 'payment pending' : '';
+  $('paymentMeta').textContent = method
+    ? `Selected for new order: ${method === 'COD' ? 'Cash on delivery' : 'Paid'}${currentStatus ? ` · Current order: ${currentStatus}` : ''}`
+    : currentStatus ? `Current order: ${currentStatus}. Select a method for the next order.`
+      : 'Select Paid or COD before placing the order.';
+  $('placeOrder').disabled = !method;
 }
+document.querySelectorAll('input[name="paymentChoice"]').forEach((input) => input.addEventListener('change', renderPayment));
 function rerender() { renderChips(); renderMetro(); renderPayment(); drawRoute(cur()); refreshRiderMarkers(); }
 
 // ---------------------------------------------------------------- tracking (SSE)
@@ -660,42 +662,38 @@ $('placeOrder').onclick = async () => {
   if (!need(st.adminToken && st.actors, 'Sign in to load database actors first')) return;
   const customer = actor('customers', +$('custSel').value), restaurant = actor('restaurants', +$('restSel').value);
   if (!need(customer && restaurant, 'Select a customer and kitchen')) return;
+  const paymentMethod = document.querySelector('input[name="paymentChoice"]:checked')?.value;
+  if (!need(paymentMethod, 'Select Paid or COD before placing the order')) return;
   const name = $('itemName').value.trim();
   const price = Number($('itemPrice').value);
   const qty = Number($('itemQty').value);
   if (!need(name && Number.isFinite(price) && price >= 0 && price <= 100000 && Number.isInteger(qty) && qty >= 1 && qty <= 100,
     'Enter an item name, a valid price, and a whole quantity from 1 to 100')) return;
-  const body = { customer_id: customer.id, restaurant_id: restaurant.id, items: [{ name, price, qty }] };
+  const body = { customer_id: customer.id, restaurant_id: restaurant.id, payment_method: paymentMethod, items: [{ name, price, qty }] };
   if ($('dropLat').value !== '' || $('dropLng').value !== '') {
     const lat = +$('dropLat').value, lng = +$('dropLng').value;
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return toast('Enter both delivery coordinates', true);
     body.dropoff = { lat, lng };
   }
   const key = crypto.randomUUID();
+  $('placeOrder').disabled = true;
   const r = await api('POST', '/api/orders', body, st.adminToken, { 'idempotency-key': key });
-  if (r.status !== 201) return toast(r.data?.error?.message ?? 'Order failed', true);
+  if (r.status !== 201) {
+    renderPayment();
+    return toast(r.data?.error?.message ?? 'Order failed', true);
+  }
   const o = applyOrder(r.data);
   Object.assign(o, { persisted: true, key, body });
+  document.querySelectorAll('input[name="paymentChoice"]').forEach((input) => { input.checked = false; });
   select(o.id);
-  toast(`Order saved in the database: ${short(o.id)} · ₹${o.total}`);
+  renderPayment();
+  toast(`${paymentMethod === 'COD' ? 'COD order' : 'Paid order'} saved: ${short(o.id)} · ₹${o.total}`);
 };
 $('resend').onclick = async () => {
   const o = cur(); if (!need(o?.body && o.key, 'Resend is available for orders created in this session')) return;
   const r = await api('POST', '/api/orders', o.body, st.adminToken, { 'idempotency-key': o.key });
   toast(r.status === 200 && r.data.id === o.id ? `Replayed: same order ${short(o.id)}, no duplicate created` : `Unexpected ${r.status}`, r.status !== 200);
 };
-
-async function choosePayment(method) {
-  const o = cur();
-  if (!need(o && st.adminToken, 'Sign in and select an order first')) return;
-  const r = await api('POST', `/api/orders/${o.id}/payment`, { method }, st.adminToken);
-  if (r.status !== 200) return toast(r.data?.error?.message ?? 'Could not update payment', true);
-  applyOrder(r.data);
-  rerender();
-  toast(method === 'COD' ? 'COD selected; the order can proceed and cash is due on delivery' : 'Payment recorded as paid');
-}
-$('markPaid').onclick = () => choosePayment('PAID');
-$('selectCod').onclick = () => choosePayment('COD');
 
 async function move(status, token) {
   const o = cur(); if (!need(o, 'Place an order first')) return;

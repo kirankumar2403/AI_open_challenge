@@ -174,6 +174,7 @@ const createBody = {
   properties: {
     customer_id: { type: 'string', format: 'uuid' },
     restaurant_id: { type: 'string', format: 'uuid' },
+    payment_method: { type: 'string', enum: ['ONLINE', 'COD', 'MANUAL'] },
     items: { type: 'array', maxItems: 100, items: item },
     total: { type: 'number', minimum: 0, maximum: 1000000, description: 'Used as the subtotal when items carry no prices' },
     dropoff: { ...point, description: 'Delivery location; defaults to the customer profile location' },
@@ -188,7 +189,7 @@ export async function orderRoutes(app: FastifyInstance) {
   app.post('/api/orders', {
     onRequest: auth('customer', 'admin'),
     schema: {
-      tags: ['orders'], summary: 'Place an order (admin may select a customer)', security: [{ bearer: [] }],
+      tags: ['orders'], summary: 'Place an order (admin selects a customer and payment method)', security: [{ bearer: [] }],
       headers: { type: 'object', required: ['idempotency-key'], properties: { 'idempotency-key': { type: 'string', minLength: 1, maxLength: 200 } } },
       body: createBody,
       response: { 201: orderSchema, 200: orderSchema, 400: errorSchema, 404: errorSchema, 422: errorSchema },
@@ -197,7 +198,14 @@ export async function orderRoutes(app: FastifyInstance) {
     const b = req.body as any;
     const key = req.headers['idempotency-key'] as string;
     const customer = req.user.role === 'admin' ? b.customer_id : req.user.sub;
+    const paymentMethod = b.payment_method ?? 'ONLINE';
     if (!customer) throw badRequest('customer_id is required when an admin places an order');
+    if (req.user.role === 'admin' && !b.payment_method) {
+      throw badRequest('payment_method must be selected before an admin places an order');
+    }
+    if (paymentMethod === 'MANUAL' && req.user.role !== 'admin') {
+      throw forbidden('Only an admin can confirm that payment was received');
+    }
     const hash = stableHash(b);
 
     const existing = async () => {
@@ -236,12 +244,19 @@ export async function orderRoutes(app: FastifyInstance) {
     const created = await tx(async (c) => {
       const { rows: [o] } = await c.query(
         `INSERT INTO orders (customer_id, restaurant_id, items, subtotal, delivery_fee, surge_multiplier, total,
-                             pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, idempotency_key, request_hash)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+                             payment_method, paid_at, pickup_lat, pickup_lng, dropoff_lat, dropoff_lng, idempotency_key, request_hash)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,CASE WHEN $8 = 'MANUAL' THEN now() ELSE NULL END,$9,$10,$11,$12,$13,$14)
          ON CONFLICT (customer_id, idempotency_key) DO NOTHING RETURNING *`,
-        [customer, restaurant.id, JSON.stringify(items), subtotal, fee, surge, total, restaurant.lat, restaurant.lng, drop.lat, drop.lng, key, hash],
+        [customer, restaurant.id, JSON.stringify(items), subtotal, fee, surge, total, paymentMethod, restaurant.lat, restaurant.lng, drop.lat, drop.lng, key, hash],
       );
-      if (o) await recordEvent(c, o.id, 'PLACED', { by: req.user.role, actor_id: req.user.sub, total });
+      if (o) {
+        await recordEvent(c, o.id, 'PLACED', { by: req.user.role, actor_id: req.user.sub, total });
+        if (paymentMethod === 'MANUAL') {
+          await recordEvent(c, o.id, 'PAID', { by: 'admin', actor_id: req.user.sub, payment_method: 'MANUAL' });
+        } else if (paymentMethod === 'COD') {
+          await recordEvent(c, o.id, 'COD_SELECTED', { by: req.user.role, actor_id: req.user.sub, payment_method: 'COD' });
+        }
+      }
       return o;
     });
     if (!created) return existing(); // lost a race with a concurrent request using the same key
@@ -276,41 +291,6 @@ export async function orderRoutes(app: FastifyInstance) {
     onRequest: auth(),
     schema: { tags: ['orders'], summary: 'Order with live rider location and ETA', security: [{ bearer: [] }], params: idParam, response: { 200: orderSchema, 404: errorSchema } },
   }, async (req) => orderView(await loadVisibleOrder((req.params as any).id, req.user)));
-
-  app.post('/api/orders/:id/payment', {
-    onRequest: auth('admin'),
-    schema: {
-      tags: ['payments'], summary: 'Confirm an order as paid or select cash on delivery', security: [{ bearer: [] }],
-      params: idParam,
-      body: { type: 'object', required: ['method'], properties: { method: { type: 'string', enum: ['PAID', 'COD'] } } },
-      response: { 200: orderSchema, 404: errorSchema, 409: errorSchema },
-    },
-  }, async (req) => {
-    const id = (req.params as any).id as string;
-    const { method } = req.body as { method: 'PAID' | 'COD' };
-    await loadOrder(id);
-    const result = await tx(async (c) => {
-      const { rows: [o] } = await c.query('SELECT * FROM orders WHERE id = $1 FOR UPDATE', [id]);
-      if (!o) throw notFound('Order');
-      if (method === 'PAID' && o.paid_at) return o;
-      if (method === 'COD' && o.payment_method === 'COD') return o;
-      if (o.status !== 'PLACED') throw conflict('PAYMENT_LOCKED', 'Payment method cannot be changed after the kitchen accepts the order');
-      if (method === 'COD' && o.paid_at) throw conflict('PAYMENT_ALREADY_CONFIRMED', 'A paid order cannot be changed to COD');
-
-      const paymentMethod = method === 'COD' ? 'COD' : 'MANUAL';
-      const { rows: [updated] } = await c.query(
-        `UPDATE orders SET payment_method = $2, paid_at = CASE WHEN $2 = 'MANUAL' THEN now() ELSE NULL END,
-                updated_at = now() WHERE id = $1 RETURNING *`,
-        [id, paymentMethod],
-      );
-      if (method === 'PAID') await recordEvent(c, id, 'PAID', { by: 'admin', actor_id: req.user.sub, payment_method: 'MANUAL' });
-      else await recordEvent(c, id, 'COD_SELECTED', { by: 'admin', actor_id: req.user.sub, payment_method: 'COD' });
-      return updated;
-    });
-    const view = await orderView(result);
-    await publish(id, 'payment', { payment_method: view.payment_method, payment_status: view.payment_status });
-    return view;
-  });
 
   app.post('/api/orders/:id/status', {
     onRequest: auth(),

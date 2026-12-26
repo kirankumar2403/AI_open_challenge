@@ -78,10 +78,17 @@ describe('order listing', () => {
 
     const missingCustomer = await api('POST', '/api/orders', { restaurant_id: a.restaurants[0].id }, admin, { 'idempotency-key': randomUUID() });
     expect(missingCustomer.status).toBe(400);
+    const missingPayment = await api('POST', '/api/orders', {
+      customer_id: a.customers[0].id,
+      restaurant_id: a.restaurants[0].id,
+      items: [{ name: 'Admin order', price: 10, qty: 1 }],
+    }, admin, { 'idempotency-key': randomUUID() });
+    expect(missingPayment.status).toBe(400);
     const adminOrder = await api('POST', '/api/orders', {
       customer_id: a.customers[0].id,
       restaurant_id: a.restaurants[0].id,
       items: [{ name: 'Admin order', price: 10, qty: 1 }],
+      payment_method: 'ONLINE',
     }, admin, { 'idempotency-key': randomUUID() });
     expect(adminOrder.status).toBe(201);
     expect(adminOrder.body.customer_id).toBe(a.customers[0].id);
@@ -134,20 +141,37 @@ describe('state machine', () => {
 });
 
 describe('payment webhook', () => {
-  it('supports admin-confirmed payment and COD through delivery', async () => {
+  it('requires payment selection before create and processes Paid or COD through delivery', async () => {
     const a = await actors(1);
     const { signToken } = await import('../src/auth.ts');
     const admin = signToken({ sub: randomUUID(), role: 'admin' });
 
-    const paidOrder = (await order(a)).body;
-    expect((await api('POST', `/api/orders/${paidOrder.id}/payment`, { method: 'PAID' }, a.restaurants[0].token)).status).toBe(403);
-    const paid = await api('POST', `/api/orders/${paidOrder.id}/payment`, { method: 'PAID' }, admin);
+    const forbiddenManualPayment = await order(a, {
+      restaurant_id: a.restaurants[0].id,
+      items: [{ name: 'Paid order', price: 10, qty: 1 }],
+      payment_method: 'MANUAL',
+    });
+    expect(forbiddenManualPayment.status).toBe(403);
+
+    const paid = await api('POST', '/api/orders', {
+      customer_id: a.customers[0].id,
+      restaurant_id: a.restaurants[0].id,
+      items: [{ name: 'Paid order', price: 10, qty: 1 }],
+      payment_method: 'MANUAL',
+    }, admin, { 'idempotency-key': randomUUID() });
+    expect(paid.status).toBe(201);
     expect(paid.body).toMatchObject({ payment_method: 'MANUAL', payment_status: 'PAID' });
+    const paidOrder = paid.body;
     expect((await api('POST', `/api/orders/${paidOrder.id}/status`, { status: 'ACCEPTED' }, a.restaurants[0].token)).status).toBe(200);
 
-    const codOrder = (await order(a)).body;
-    const cod = await api('POST', `/api/orders/${codOrder.id}/payment`, { method: 'COD' }, admin);
-    expect(cod.body).toMatchObject({ payment_method: 'COD', payment_status: 'COD_DUE' });
+    const codResult = await order(a, {
+      restaurant_id: a.restaurants[0].id,
+      items: [{ name: 'COD order', price: 20, qty: 1 }],
+      payment_method: 'COD',
+    });
+    expect(codResult.status).toBe(201);
+    const codOrder = codResult.body;
+    expect(codOrder).toMatchObject({ payment_method: 'COD', payment_status: 'COD_DUE' });
     expect((await pay(codOrder.id, codOrder.total)).body.outcome).toBe('wrong_payment_method');
     expect((await api('GET', `/api/orders/${codOrder.id}`, undefined, a.customers[0].token)).body.payment_status).toBe('COD_DUE');
 
