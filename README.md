@@ -85,6 +85,9 @@ the admin token in the current tab session. The map loads Leaflet and OpenStreet
 
 ## Architecture
 
+See [ARCHITECTURE.md](ARCHITECTURE.md) for component/data-flow diagrams, the relational data model,
+consistency boundaries, and design trade-offs.
+
 ```
             HTTP (Fastify)                               Redis
  customer ──► Order API ──────────── enqueue ──────► BullMQ "dispatch" queue
