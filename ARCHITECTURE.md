@@ -47,7 +47,7 @@ sequenceDiagram
     participant Rider
 
     Admin->>API: POST /api/orders (customer, kitchen, items, payment method, idempotency key)
-    API->>DB: Validate actors; insert order and timeline events in one transaction
+    API->>DB: Validate actors and insert order with timeline events in one transaction
     DB-->>API: Persisted order
     API-->>Admin: 201 + order/payment state
     Admin->>API: ACCEPTED, then READY
@@ -55,12 +55,12 @@ sequenceDiagram
     API->>Q: Enqueue dispatch after READY
     Q->>W: Dispatch job (may be retried)
     W->>Redis: Search nearby online riders
-    W->>DB: Lock order; reserve rider capacity; insert offer
+    W->>DB: Lock order, reserve rider capacity, and insert offer
     Rider->>API: Accept offer
-    API->>DB: Lock order/offer; assign rider once
+    API->>DB: Lock order and offer, then assign rider once
     Rider->>API: Location pings and delivery status
     API->>Redis: Update live location and publish tracking events
-    API->>DB: Persist status, timeline, and COD collection on delivery
+    API->>DB: Persist status and timeline, including COD collection on delivery
 ```
 
 The console reads actors and paginated orders from the API after admin sign-in. Admin-created orders
